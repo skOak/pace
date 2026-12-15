@@ -404,7 +404,7 @@ export default function InsightsPage() {
 
         const startStr = start.toISOString().slice(0, 10);
 
-        const timeoutPromise = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('数据读取超时')), 5000));
+        const timeoutPromise = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('数据读取超时')), 12000));
         const [t, a, ts, ds] = await Promise.race([
           Promise.all([
             StatsService.getTasksInRange(startStr, endStr),

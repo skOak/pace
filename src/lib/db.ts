@@ -18,6 +18,7 @@ export class PaceDB extends Dexie {
   tasks!: EntityTable<Task, 'id'>;
   execution_logs!: EntityTable<ExecutionLog, 'id'>;
   daily_anchors!: EntityTable<DailyAnchor, 'date'>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 设置值可能是 CryptoKey/字符串/对象，由 SettingsService 收窄
   settings!: EntityTable<{ key: string; value: any }, 'key'>;
   habit_templates!: EntityTable<HabitTemplate, 'id'>;
   goals!: EntityTable<Goal, 'id'>;
@@ -84,10 +85,12 @@ export const db = new PaceDB();
 
 /** 
  * 强制确保数据库准备就绪，带有 iOS Safari WebKit 死锁检测 
- * 如果 3 秒内未打开，直接 reject，避免全局无限 Loading 
+ * 如果 10 秒内未打开，直接 reject，避免全局无限 Loading
  */
 export async function ensureDbReady(): Promise<void> {
-  const timeoutMs = 3000;
+  // 3s 对首次建库/低端 iOS 设备过于激进，会误判为“数据库挂起”；10s 给慢设备留出余量，
+  // 真正死锁时仍会落到 DbErrorScreen 的自救流程。
+  const timeoutMs = 10000;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error("数据库加载超时 (可能遇到 iOS Safari IndexedDB 死锁)。请尝试上滑杀掉 Safari 后重新打开，或清除网站数据。"));

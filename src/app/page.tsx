@@ -77,7 +77,7 @@ export default function TodayPage() {
       await ensureDbReady();
 
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('数据读取操作超时，iOS 底层数据库事务可能遇阻。')), 5000)
+        setTimeout(() => reject(new Error('数据读取操作超时，iOS 底层数据库事务可能遇阻。')), 12000)
       );
 
       const fetchData = async () => {
