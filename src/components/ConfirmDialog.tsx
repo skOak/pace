@@ -7,6 +7,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { AlertTriangle, HelpCircle } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { ReactNode } from 'react';
 
 interface ConfirmDialogProps {
@@ -32,16 +34,25 @@ export function ConfirmDialog({
   isDestructive = false,
   hideCancel = false,
 }: ConfirmDialogProps) {
+  const Icon = isDestructive ? AlertTriangle : HelpCircle;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[400px]">
+      <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
+          <div
+            className={cn(
+              'mb-1 flex size-11 items-center justify-center rounded-2xl',
+              isDestructive ? 'bg-destructive-soft text-destructive' : 'bg-primary-soft text-primary-strong'
+            )}
+          >
+            <Icon className="size-5" aria-hidden="true" />
+          </div>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="pt-2">
+          <DialogDescription className="pt-1.5 leading-relaxed">
             {description}
           </DialogDescription>
         </DialogHeader>
-        <DialogFooter className="mt-4 gap-2 sm:gap-0">
+        <DialogFooter className="mt-4">
           {!hideCancel && (
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {cancelText}

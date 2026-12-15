@@ -7,7 +7,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
-import { Download, Upload, AlertTriangle, KeyRound, CheckCircle2, UserCircle, Image as ImageIcon } from 'lucide-react';
+import { Skeleton } from '@/components/ui/skeleton';
+import { PageHeader } from '@/components/app/page-header';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  DatabaseBackup,
+  Download,
+  Image as ImageIcon,
+  KeyRound,
+  Settings,
+  ShieldAlert,
+  Upload,
+  UserRound,
+} from 'lucide-react';
 import { AvatarCropper } from '@/components/AvatarCropper';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -18,10 +31,12 @@ export default function SettingsPage() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [noticeMsg, setNoticeMsg] = useState('');
 
   // 个人资料状态
   const [profileName, setProfileName] = useState('');
   const [profileAvatar, setProfileAvatar] = useState('');
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [saveProfileSuccess, setSaveProfileSuccess] = useState(false);
 
@@ -37,15 +52,20 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const loadSettings = async () => {
-      const sid = await SettingsService.getSecure('ocr_secret_id');
-      const skey = await SettingsService.getSecure('ocr_secret_key');
-      if (sid) setOcrSecretId(sid);
-      if (skey) setOcrSecretKey(skey);
+      try {
+        const sid = await SettingsService.getSecure('ocr_secret_id');
+        const skey = await SettingsService.getSecure('ocr_secret_key');
+        if (sid) setOcrSecretId(sid);
+        if (skey) setOcrSecretKey(skey);
 
-      const profile = await SettingsService.getProfile();
-      if (profile) {
-        setProfileName(profile.name || '');
-        setProfileAvatar(profile.avatar || '');
+        const profile = await SettingsService.getProfile();
+        if (profile) {
+          setProfileName(profile.name || '');
+          setProfileAvatar(profile.avatar || '');
+        }
+      } finally {
+        // 加载完成后再渲染输入框，避免先闪一下占位文字
+        setProfileLoaded(true);
       }
     };
     loadSettings();
@@ -155,8 +175,6 @@ export default function SettingsPage() {
     }
   };
 
-  const [noticeMsg, setNoticeMsg] = useState('');
-
   const [confirmImportOpen, setConfirmImportOpen] = useState(false);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
 
@@ -186,97 +204,148 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-8 animate-in mt-4">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-gray-900">设置</h1>
-        <p className="text-gray-500 mt-1">管理应用数据与偏好设置</p>
-      </div>
+    <div className="space-y-6 pb-24 md:space-y-8">
+      <PageHeader
+        icon={Settings}
+        tone="sky"
+        eyebrow="Settings"
+        title="设置"
+        subtitle="管理个人资料、数据备份与本地偏好。所有数据默认只保存在你的浏览器中。"
+      />
 
-      <div className="grid gap-6">
-        {/* 个人资料卡片 */}
-        <Card className="border-gray-100 shadow-sm">
+      <div className="grid gap-4 md:gap-6">
+        {/* 个人资料 */}
+        <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <UserCircle className="w-5 h-5 text-indigo-500" />
-              名片与个性化
-            </CardTitle>
-            <CardDescription>
-              设置您在 Pace 中被称呼的名字，并上传一个圆形头像，增加应用互动沉浸感。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="flex flex-col sm:flex-row gap-6 items-start">
-              {/* 头像区域 */}
-              <div className="flex flex-col items-center gap-3 w-full sm:w-auto">
-                <div
-                  className="w-24 h-24 rounded-full bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group cursor-pointer hover:border-indigo-400 transition-colors"
-                  onClick={() => avatarInputRef.current?.click()}
-                >
-                  {profileAvatar ? (
-                    <img src={profileAvatar} alt="Avatar" className="w-full h-full object-cover" />
-                  ) : (
-                    <ImageIcon className="w-8 h-8 text-gray-400 group-hover:text-indigo-400 transition-colors" />
-                  )}
-                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                    <span className="text-white text-xs font-medium">更换</span>
-                  </div>
-                </div>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="absolute opacity-0 w-0 h-0"
-                  ref={avatarInputRef}
-                  onChange={onAvatarFileChange}
-                />
-              </div>
-
-              {/* 昵称区域 */}
-              <div className="flex-1 space-y-2 w-full">
-                <Label htmlFor="profileName">怎么称呼您？</Label>
-                <Input
-                  id="profileName"
-                  placeholder="限制最多 10 个字符"
-                  maxLength={10}
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                  className="max-w-md"
-                />
-                {user?.email && (
-                  <p className="text-xs text-gray-400 mt-1">
-                    当前云端账号: {user.email}
-                  </p>
-                )}
+            <div className="flex items-start gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-soft text-sky-strong">
+                <UserRound className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <CardTitle>个人资料</CardTitle>
+                <CardDescription>
+                  设置你在 Pace 中被称呼的名字，并上传一个圆形头像，增加应用互动沉浸感。
+                </CardDescription>
               </div>
             </div>
+          </CardHeader>
+          <CardContent>
+            {!profileLoaded ? (
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-6" aria-busy="true" aria-label="正在加载个人资料">
+                <Skeleton className="size-24 shrink-0 rounded-full" />
+                <div className="w-full max-w-md space-y-3">
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-11 w-full rounded-xl" />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-6">
+                {/* 头像 */}
+                <div className="flex shrink-0 flex-col items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label="更换头像"
+                    className="group relative size-24 shrink-0 overflow-hidden rounded-full border-2 border-dashed border-border bg-muted shadow-soft transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  >
+                    {profileAvatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={profileAvatar} alt="当前头像" className="size-full object-cover" />
+                    ) : profileName.trim() ? (
+                      <span className="flex size-full items-center justify-center font-display text-2xl font-extrabold text-muted-foreground">
+                        {profileName.trim().charAt(0)}
+                      </span>
+                    ) : (
+                      <ImageIcon className="mx-auto size-8 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-foreground/45 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                      更换
+                    </span>
+                  </button>
+                  <span className="text-[11px] text-muted-foreground">点击更换头像</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="absolute size-0 opacity-0"
+                    ref={avatarInputRef}
+                    onChange={onAvatarFileChange}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                  />
+                </div>
+
+                {/* 昵称 */}
+                <div className="w-full max-w-md min-w-0 space-y-2">
+                  <Label htmlFor="profileName">怎么称呼您？</Label>
+                  <Input
+                    id="profileName"
+                    placeholder="例如：小步（最多 10 个字符）"
+                    maxLength={10}
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                    className="h-11"
+                  />
+                  {user?.email && (
+                    <p className="text-xs text-muted-foreground">
+                      当前云端账号：{user.email}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </CardContent>
-          <CardFooter className="bg-gray-50/50 border-t border-gray-100 mt-2 px-6 py-4">
-            <Button onClick={handleSaveProfile} disabled={savingProfile} className="bg-indigo-600 hover:bg-indigo-700">
+          <CardFooter className="flex-wrap gap-3 px-5 py-4">
+            <Button onClick={handleSaveProfile} disabled={savingProfile || !profileLoaded} className="h-11 px-5">
               {savingProfile ? '保存中...' : '保存个性化资料'}
             </Button>
-            {saveProfileSuccess && (
-              <span className="ml-4 text-sm text-emerald-600 flex items-center animate-in fade-in">
-                <CheckCircle2 className="w-4 h-4 mr-1" />资料已更新生效
-              </span>
-            )}
+            <span aria-live="polite" className="text-sm font-medium">
+              {saveProfileSuccess && (
+                <span className="inline-flex animate-in fade-in items-center gap-1.5 text-mint-strong">
+                  <CheckCircle2 className="size-4" aria-hidden="true" />
+                  资料已更新生效
+                </span>
+              )}
+            </span>
           </CardFooter>
         </Card>
 
-        <Card className="border-gray-100 shadow-sm">
+        {/* 数据备份与恢复 */}
+        <Card>
           <CardHeader>
-            <CardTitle>数据备份与恢复</CardTitle>
-            <CardDescription>
-              将你的所有任务和历史记录导出为本地文件，或从文件中恢复。Pace 的数据默认仅保存在你的浏览器中。<br/>
-              <span className="text-amber-600 font-medium">⚠️ 注意：为保证数据跨设备迁移，导出的 JSON 文件将以【明文】形式包含您配置的 OCR 密钥等敏感信息！请务必妥善保管该备份文件，切勿将其发送至公开网络。</span>
-            </CardDescription>
+            <div className="flex items-start gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-mint-soft text-mint-strong">
+                <DatabaseBackup className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <CardTitle>数据备份与恢复</CardTitle>
+                <CardDescription>
+                  将你的所有任务和历史记录导出为本地文件，或从备份文件中恢复。Pace 的数据默认仅保存在你的浏览器中。
+                </CardDescription>
+              </div>
+            </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-col sm:flex-row gap-4">
-              <Button onClick={handleExport} className="flex-1 bg-blue-600 hover:bg-blue-700 h-10">
-                <Download className="w-4 h-4 mr-2" />
+          <CardContent className="space-y-3">
+            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-foreground">导出数据备份</h4>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  生成一份包含全部任务、专注历史与配置的 JSON 文件，便于跨设备迁移或存档。
+                </p>
+              </div>
+              <Button onClick={handleExport} variant="secondary" className="h-11 w-full shrink-0 px-4 sm:w-auto">
+                <Download className="size-4" aria-hidden="true" />
                 导出数据备份
               </Button>
+            </div>
 
-              <div className="flex-1">
+            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-foreground">导入数据恢复</h4>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  选择一份之前导出的 JSON 备份，用它覆盖当前浏览器里的全部数据。
+                </p>
+              </div>
+              <div className="shrink-0 sm:w-auto">
                 <input
                   type="file"
                   accept=".json"
@@ -285,37 +354,49 @@ export default function SettingsPage() {
                   onChange={handleFileChange}
                 />
                 <Button
-                  variant="outline"
+                  variant="destructive-soft"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200 h-10"
+                  className="h-11 w-full px-4 sm:w-auto"
                   disabled={importing}
                 >
-                  <Upload className="w-4 h-4 mr-2" />
-                  {importing ? '恢复中...' : '导入数据恢复 (覆盖当前)'}
+                  <Upload className="size-4" aria-hidden="true" />
+                  {importing ? '恢复中...' : '导入数据恢复'}
                 </Button>
               </div>
             </div>
 
-            <div className="flex bg-amber-50 rounded-lg p-3 text-sm text-amber-800 border border-amber-200/50 mt-4">
-              <AlertTriangle className="w-5 h-5 mr-2 shrink-0 text-amber-500" />
-              <p>导入备份文件将会<b>永久覆盖</b>当前浏览器中的所有 Pace 数据，请谨慎操作。</p>
+            <div className="flex gap-2.5 rounded-xl border border-sun/25 bg-sun-soft p-3.5 text-xs leading-relaxed text-sun-strong">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div className="space-y-1">
+                <p>
+                  导入备份会<b className="font-bold">永久覆盖</b>当前浏览器中的所有 Pace 数据，请谨慎操作。
+                </p>
+                <p>
+                  为保证跨设备迁移，导出的 JSON 以<b className="font-bold">明文</b>包含你配置的 OCR 密钥等敏感信息，请妥善保管，切勿公开分享。
+                </p>
+              </div>
             </div>
           </CardContent>
         </Card>
 
+        {/* OCR 配置（仅未登录时展示） */}
         {!user && (
-          <Card className="border-gray-100 shadow-sm">
+          <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <KeyRound className="w-5 h-5 text-blue-500" />
-                腾讯云 OCR 视觉识别配置
-              </CardTitle>
-              <CardDescription>
-                配置您的腾讯云 API 密钥以启用拍照录入功能。这些凭据将通过 AES-GCM 加密，并仅持久化在您本机的浏览器中，绝不会被上传。
-              </CardDescription>
+              <div className="flex items-start gap-2.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sun-soft text-sun-strong">
+                  <KeyRound className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <CardTitle>腾讯云 OCR 视觉识别配置</CardTitle>
+                  <CardDescription>
+                    配置腾讯云 API 密钥以启用拍照录入功能。凭据会通过 AES-GCM 加密，并且仅持久化在您本机的浏览器中，绝不会被上传。
+                  </CardDescription>
+                </div>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-2">
+              <div className="w-full max-w-md space-y-2">
                 <Label htmlFor="secretId">SecretId</Label>
                 <Input
                   id="secretId"
@@ -323,10 +404,11 @@ export default function SettingsPage() {
                   placeholder="请输入腾讯云 API 的 SecretId"
                   value={ocrSecretId}
                   onChange={(e) => setOcrSecretId(e.target.value)}
-                  className="font-mono text-sm"
+                  className="h-11 font-mono text-sm"
+                  autoComplete="off"
                 />
               </div>
-              <div className="space-y-2">
+              <div className="w-full max-w-md space-y-2">
                 <Label htmlFor="secretKey">SecretKey</Label>
                 <Input
                   id="secretKey"
@@ -334,42 +416,54 @@ export default function SettingsPage() {
                   placeholder="请输入腾讯云 API 的 SecretKey"
                   value={ocrSecretKey}
                   onChange={(e) => setOcrSecretKey(e.target.value)}
-                  className="font-mono text-sm"
+                  className="h-11 font-mono text-sm"
+                  autoComplete="off"
                 />
               </div>
             </CardContent>
-            <CardFooter className="bg-gray-50/50 border-t border-gray-100 mt-2 px-6 py-4">
-              <Button onClick={handleSaveOcrSettings} disabled={savingOcr} className="bg-blue-600 hover:bg-blue-700">
+            <CardFooter className="flex-wrap gap-3 px-5 py-4">
+              <Button onClick={handleSaveOcrSettings} disabled={savingOcr} className="h-11 px-5">
                 {savingOcr ? '保存中...' : '保存 OCR 配置'}
               </Button>
-              {saveOcrSuccess && (
-                <span className="ml-4 text-sm text-emerald-600 flex items-center animate-in fade-in">
-                  <CheckCircle2 className="w-4 h-4 mr-1" />已安全加密并保存
-                </span>
-              )}
+              <span aria-live="polite" className="text-sm font-medium">
+                {saveOcrSuccess && (
+                  <span className="inline-flex animate-in fade-in items-center gap-1.5 text-mint-strong">
+                    <CheckCircle2 className="size-4" aria-hidden="true" />
+                    已安全加密并保存
+                  </span>
+                )}
+              </span>
             </CardFooter>
           </Card>
         )}
 
-        <Card className="border-red-100 shadow-sm mt-8">
-          <CardHeader className="bg-red-50/50 rounded-t-xl pb-4 border-b border-red-100">
-            <CardTitle className="text-red-600 flex items-center gap-2">
-              <AlertTriangle className="w-5 h-5" />
-              危险区域
-            </CardTitle>
-            <CardDescription className="text-red-600/80">
-              这些操作不可逆，请谨慎使用。
-            </CardDescription>
+        {/* 危险区域 */}
+        <Card className="mt-2 border-destructive/25">
+          <CardHeader className="bg-destructive-soft/50">
+            <div className="flex items-start gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-destructive-soft text-destructive">
+                <ShieldAlert className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <CardTitle className="text-destructive">危险区域</CardTitle>
+                <CardDescription>
+                  这些操作不可逆，请谨慎使用。
+                </CardDescription>
+              </div>
+            </div>
           </CardHeader>
-          <CardContent className="pt-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h4 className="font-medium text-gray-900">清空所有记录</h4>
-                <p className="text-sm text-gray-500 mt-1">这会永久删除所有任务、专注历史和统计洞察数据，恢复为初始状态。</p>
+          <CardContent>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-foreground">清空所有记录</h4>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  永久删除所有任务、专注历史和统计洞察数据，恢复为初始空状态。
+                </p>
               </div>
               <Button
                 variant="destructive"
                 onClick={() => setConfirmClearOpen(true)}
+                className="h-11 shrink-0 px-4"
               >
                 清空数据
               </Button>

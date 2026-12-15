@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Camera, Image as ImageIcon, PenLine, ListPlus } from 'lucide-react';
+import { Plus, Camera, Image as ImageIcon, PenLine, ListPlus, Lightbulb, Sparkles } from 'lucide-react';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { TaskStatus, type Goal } from '@/lib/types';
 import { TaskService } from '@/services/task-service';
@@ -23,7 +23,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@/components/ui/dialog';
 
 interface AddTaskDialogProps {
@@ -65,6 +64,13 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // 允许页面（如「今天」空状态）通过自定义事件唤起手填弹窗
+  useEffect(() => {
+    const openManual = () => setOpen(true);
+    document.addEventListener('pace:add-task', openManual);
+    return () => document.removeEventListener('pace:add-task', openManual);
+  }, []);
+
   const handleImageSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -86,12 +92,13 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       } else {
         alert('未识别到有效文本，请重试或检查图片是否清晰。');
       }
-    } catch (e: any) {
-      if (e instanceof QuotaExceededError || e.name === 'QuotaExceededError') {
-        setQuotaDialogMessage(e.message);
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      if (e instanceof QuotaExceededError || err.name === 'QuotaExceededError') {
+        setQuotaDialogMessage(err.message);
         setQuotaDialogOpen(true);
       } else {
-        alert(e.message || 'OCR 识别出错');
+        alert(err.message || 'OCR 识别出错');
       }
     } finally {
       setIsProcessingOcr(false);
@@ -169,7 +176,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       for (const t of currentTags) {
         const result = await StatsService.checkSmartBuffer(t);
         if (result.active) {
-           setSmartBufferSuggestion(`💡 根据最近的记录，做 #${t} 通常比预估多花 ${result.extraMinutes} 分钟。要不要把这次的预估调长一点？`);
+           setSmartBufferSuggestion(`根据最近的记录，做 #${t} 通常比预估多花 ${result.extraMinutes} 分钟。要不要把这次的预估调长一点？`);
            return;
         }
       }
@@ -398,54 +405,70 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       />
 
       {/* 悬浮操作枢纽 */}
-      <div className="fixed bottom-20 right-6 md:bottom-8 md:right-8 z-40">
+      <div className="fixed bottom-24 right-5 z-40 md:bottom-8 md:right-8">
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button className="h-14 w-14 rounded-full shadow-lg bg-blue-600 hover:bg-blue-700 hover:scale-105 transition-transform" size="icon" />
+              <Button
+                className="size-14 rounded-full bg-gradient-to-br from-primary via-[#5b5bf0] to-grape text-white shadow-glow transition-transform duration-200 hover:scale-105 hover:shadow-[0_20px_46px_-14px_rgb(79_91_247/0.75)]"
+                size="icon"
+                aria-label="添加任务"
+              />
             }
           >
-            <Plus className="h-6 w-6 text-white" />
+            <Plus className="size-6" aria-hidden="true" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end" sideOffset={12} className="w-44 bg-white border-0 shadow-xl rounded-2xl p-2 animate-in fade-in zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:zoom-out-95 duration-200">
+          <DropdownMenuContent side="top" align="end" sideOffset={14} className="w-56 p-2">
             <DropdownMenuItem 
-              className="py-3 px-3 cursor-pointer text-gray-700 focus:bg-blue-50 focus:text-blue-700 rounded-xl font-medium transition-colors"
+              className="min-h-12 gap-3 rounded-xl px-2.5"
               onClick={() => cameraInputRef.current?.click()}
             >
-              <div className="flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 mr-3">
-                <Camera className="h-4 w-4 text-blue-600" />
+              <div className="flex size-9 items-center justify-center rounded-xl bg-primary-soft text-primary-strong">
+                <Camera className="size-4" aria-hidden="true" />
               </div>
-              <span>拍照录入</span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold leading-tight">拍照录入</p>
+                <p className="text-[10px] font-medium text-muted-foreground">识别作业清单</p>
+              </div>
             </DropdownMenuItem>
             
             <DropdownMenuItem 
-              className="py-3 px-3 cursor-pointer text-gray-700 focus:bg-emerald-50 focus:text-emerald-700 rounded-xl font-medium transition-colors"
+              className="min-h-12 gap-3 rounded-xl px-2.5"
               onClick={() => fileInputRef.current?.click()}
             >
-              <div className="flex items-center justify-center w-8 h-8 rounded-full bg-emerald-100 mr-3">
-                <ImageIcon className="h-4 w-4 text-emerald-600" />
+              <div className="flex size-9 items-center justify-center rounded-xl bg-mint-soft text-mint-strong">
+                <ImageIcon className="size-4" aria-hidden="true" />
               </div>
-              <span>相册上传</span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold leading-tight">相册上传</p>
+                <p className="text-[10px] font-medium text-muted-foreground">从截图里提取</p>
+              </div>
             </DropdownMenuItem>
             
             <DropdownMenuItem 
-              className="py-3 px-3 cursor-pointer text-gray-700 focus:bg-purple-50 focus:text-purple-700 rounded-xl font-medium transition-colors"
+              className="min-h-12 gap-3 rounded-xl px-2.5"
               onClick={() => setBatchOpen(true)}
             >
-              <div className="flex items-center justify-center w-8 h-8 rounded-full bg-purple-100 mr-3">
-                <ListPlus className="h-4 w-4 text-purple-600" />
+              <div className="flex size-9 items-center justify-center rounded-xl bg-grape-soft text-grape-strong">
+                <ListPlus className="size-4" aria-hidden="true" />
               </div>
-              <span>批量添加</span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold leading-tight">批量添加</p>
+                <p className="text-[10px] font-medium text-muted-foreground">一次整理一整天</p>
+              </div>
             </DropdownMenuItem>
             
             <DropdownMenuItem 
-              className="py-3 px-3 cursor-pointer text-gray-700 focus:bg-orange-50 focus:text-orange-700 rounded-xl font-medium transition-colors"
+              className="min-h-12 gap-3 rounded-xl px-2.5"
               onClick={() => setOpen(true)}
             >
-              <div className="flex items-center justify-center w-8 h-8 rounded-full bg-orange-100 mr-3">
-                <PenLine className="h-4 w-4 text-orange-600" />
+              <div className="flex size-9 items-center justify-center rounded-xl bg-coral-soft text-accent-strong">
+                <PenLine className="size-4" aria-hidden="true" />
               </div>
-              <span>手动填写</span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold leading-tight">手动填写</p>
+                <p className="text-[10px] font-medium text-muted-foreground">写下一件具体的事</p>
+              </div>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -453,27 +476,32 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
 
       {/* 批量添加弹窗 */}
       <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
-            <DialogTitle>批量添加任务</DialogTitle>
-            <DialogDescription>
-              支持单行解析 (空格分隔) 或 树状层级解析：<br/>
-              <code>语数英<br/>  - 修改试卷 45m<br/>  - 预习 #课内 30m ✓</code>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-grape-soft text-grape-strong">
+                <ListPlus className="size-[18px]" aria-hidden="true" />
+              </span>
+              批量添加任务
+            </DialogTitle>
+            <DialogDescription className="pt-1">
+              支持单行解析（空格分隔）或树状层级解析，自动识别时长 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">45m</code>、标签 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">#课内</code> 与完成符号 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">✓</code>。
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3 py-4">
+          <div className="grid gap-3 py-2">
             
             {/* 批量应用全局标签输入框 */}
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-gray-500 ml-1">该批次附加的全局标签 (可选)</span>
-              <div className="flex flex-wrap items-center gap-2 p-2 min-h-[42px] border border-input rounded-md bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 transition-shadow">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-semibold text-muted-foreground">该批次附加的全局标签（可选）</span>
+              <div className="flex flex-wrap items-center gap-2 p-2 min-h-[44px] rounded-xl border border-input bg-card focus-within:border-primary/60 focus-within:ring-[3px] focus-within:ring-primary/15 transition-all">
                 {batchSelectedTags.map((tag) => (
-                  <span key={tag} className="flex items-center gap-1 px-2 py-0.5 text-xs bg-blue-100 text-blue-700 rounded-md font-medium">
+                  <span key={tag} className="flex items-center gap-1 px-2.5 py-1 text-xs bg-primary-soft text-primary-strong rounded-full font-semibold">
                     #{tag}
                     <button 
                       type="button" 
                       onClick={() => handleBatchTagClick(tag)} 
-                      className="text-blue-500 hover:text-blue-800 focus:outline-none ml-0.5"
+                      className="text-primary-strong/60 hover:text-primary-strong focus-visible:outline-none"
+                      aria-label={`移除标签 ${tag}`}
                     >
                       ×
                     </button>
@@ -484,20 +512,20 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
                   value={tagInputText}
                   onChange={e => setTagInputText(e.target.value)}
                   onKeyDown={handleTagInputKeyDown}
-                  placeholder={batchSelectedTags.length === 0 ? "输入全局标签名后按回车..." : ""}
-                  className="flex-1 min-w-[120px] bg-transparent outline-none text-sm placeholder:text-muted-foreground"
+                  placeholder={batchSelectedTags.length === 0 ? "输入全局标签名后按回车…" : ""}
+                  className="flex-1 min-w-[120px] bg-transparent outline-none text-sm placeholder:text-muted-foreground/70"
                 />
               </div>
 
               {/* 常用标签补全推荐 */}
               {frequentTags.filter(t => !batchSelectedTags.includes(t)).length > 0 && (
-                <div className="flex flex-wrap gap-2 px-1 mt-1">
-                  <span className="text-[10px] text-gray-400 mt-0.5">常用推荐:</span>
+                <div className="flex flex-wrap items-center gap-2 px-1 mt-0.5">
+                  <span className="text-[10px] font-semibold text-muted-foreground">常用推荐</span>
                   {frequentTags.filter(t => !batchSelectedTags.includes(t)).slice(0, 5).map((tag) => (
                     <button
                       key={tag}
                       onClick={() => handleBatchTagClick(tag)}
-                      className="px-2 py-0.5 text-[11px] rounded-full border border-dashed border-gray-300 bg-gray-50 text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+                      className="px-2.5 py-1 text-[11px] font-medium rounded-full border border-dashed border-border bg-card text-muted-foreground hover:border-primary/30 hover:text-primary-strong transition-colors"
                     >
                       + {tag}
                     </button>
@@ -507,12 +535,12 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
 
               {/* 批量关联目标 */}
               {activeGoals.length > 0 && (
-                <div className="flex flex-col gap-1 mt-1">
-                  <span className="text-xs font-medium text-gray-500 ml-1">关联长线目标 (可选)</span>
+                <div className="flex flex-col gap-1.5 mt-1">
+                  <span className="text-xs font-semibold text-muted-foreground">关联长线目标（可选）</span>
                   <select
                     value={selectedGoalId}
                     onChange={(e) => setSelectedGoalId(e.target.value)}
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="h-10 w-full rounded-xl border border-input bg-card px-3 text-sm outline-none focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/15"
                   >
                     <option value="">-- 不关联 --</option>
                     {activeGoals.map(g => (
@@ -523,17 +551,25 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               )}
             </div>
 
+            <div className="rounded-xl bg-primary-soft/60 p-2.5 text-[11px] leading-relaxed text-primary-strong">
+              <p className="flex items-center gap-1.5 font-semibold">
+                <Sparkles className="size-3.5" aria-hidden="true" /> 示例
+              </p>
+              <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-primary-strong/80">{"数学\n  - 练习册复习 45m ✓\n语文\n  - 阅读报纸 #阅读 30m\n  - 背诵 15m"}</pre>
+            </div>
+
             <textarea
-              className="flex min-h-[220px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 font-mono"
+              className="flex min-h-[200px] w-full rounded-2xl border border-input bg-card px-3.5 py-3 text-[13px] leading-relaxed outline-none transition-all placeholder:text-muted-foreground/70 hover:border-primary/25 focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/15 font-mono"
               placeholder={"数学\n  - 练习册复习 45m ✓\n语文\n  - 阅读报纸 #阅读 30m\n  - 背诵 15m"}
               value={batchText}
               onChange={(e) => setBatchText(e.target.value)}
+              aria-label="批量任务文本"
             />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setBatchOpen(false)}>取消</Button>
             <Button onClick={handleBatchSave} disabled={loading || !batchText.trim()}>
-              {loading ? '解析中...' : '确认批量生成'}
+              {loading ? '解析中…' : '确认批量生成'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -541,14 +577,19 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
 
       {/* 单个添加弹窗 */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>添加新任务</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="flex items-center gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-coral-soft text-accent-strong">
+              <PenLine className="size-[18px]" aria-hidden="true" />
+            </span>
+            添加新任务
+          </DialogTitle>
+          <DialogDescription className="pt-1">
             录入一项新任务，它会自动排入你今天的节奏中。
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 py-4">
+        <div className="grid gap-4 py-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="title">任务名称</Label>
             <Input
@@ -557,17 +598,21 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               onChange={(e) => setTitle(e.target.value)}
               placeholder="例如：完成数学试卷"
               className="col-span-3"
+              autoFocus
             />
           </div>
-          <div className="flex items-center space-x-2 pt-2">
+          <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-3">
             <input 
               type="checkbox" 
               id="is_school_done" 
               checked={isSchoolDone}
               onChange={(e) => setIsSchoolDone(e.target.checked)}
-              className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500 border-gray-300"
+              className="mt-0.5 size-4 rounded border-input text-primary accent-[var(--primary)]"
             />
-            <Label htmlFor="is_school_done" className="font-normal cursor-pointer text-gray-700">在校已完成 (直接记为完成不计时)</Label>
+            <Label htmlFor="is_school_done" className="cursor-pointer font-medium leading-snug text-foreground">
+              在校已完成
+              <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">直接记为完成，不计入专注时长</span>
+            </Label>
           </div>
 
           {!isSchoolDone ? (
@@ -615,7 +660,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
                     key={tag} 
                     type="button"
                     onClick={() => handleTagClick(tag)}
-                    className="text-xs px-2 py-1 rounded-md bg-gray-100 text-gray-600 hover:bg-blue-50 hover:text-blue-600 border border-transparent transition-colors"
+                    className="text-xs px-2.5 py-1 rounded-full bg-muted text-muted-foreground hover:bg-primary-soft hover:text-primary-strong border border-transparent transition-colors"
                   >
                     #{tag}
                   </button>
@@ -623,8 +668,9 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               </div>
             )}
             {smartBufferSuggestion && (
-              <div className="text-sm text-orange-700 bg-orange-50/80 border border-orange-100 p-2.5 rounded-lg mt-2 font-medium animate-in fade-in slide-in-from-top-1">
-                {smartBufferSuggestion}
+              <div className="flex gap-2 text-sm text-sun-strong bg-sun-soft/80 border border-sun/20 p-3 rounded-xl mt-2 font-medium animate-in fade-in slide-in-from-top-1">
+                <Lightbulb className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{smartBufferSuggestion}</span>
               </div>
             )}
           </div>
@@ -637,7 +683,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
                 id="goal_select"
                 value={selectedGoalId}
                 onChange={(e) => setSelectedGoalId(e.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-10 w-full rounded-xl border border-input bg-card px-3 text-sm outline-none focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/15"
               >
                 <option value="">-- 不关联 --</option>
                 {activeGoals.map(g => (
@@ -652,24 +698,24 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
             <button 
               type="button" 
               onClick={() => setShowDescription(true)}
-              className="flex items-center gap-1.5 text-sm text-blue-500 hover:text-blue-700 font-medium w-fit mt-2 group transition-all"
+              className="flex items-center gap-2 text-sm text-primary-strong hover:text-primary font-semibold w-fit mt-1 group transition-all"
             >
-              <div className="w-6 h-6 rounded-full bg-blue-50 flex items-center justify-center group-hover:bg-blue-100 transition-colors">
-                 <PenLine className="w-3.5 h-3.5" />
+              <div className="w-7 h-7 rounded-full bg-primary-soft flex items-center justify-center group-hover:bg-primary/15 transition-colors">
+                 <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
               </div>
-              添加任务指引或视频素材 (可选)
+              添加任务指引或视频素材（可选）
             </button>
           ) : (
-            <div className="flex flex-col gap-2 animate-in fade-in slide-in-from-top-2 mt-2">
-              <Label htmlFor="description" className="flex items-center justify-between text-gray-700">
-                <span className="flex items-center gap-1.5"><PenLine className="w-4 h-4 text-blue-500" /> 指南与素材 (支持 Markdown)</span>
-                <button type="button" onClick={() => { setShowDescription(false); setDescription(''); }} className="text-xs text-gray-400 hover:text-red-500 font-medium">
+            <div className="flex flex-col gap-2 animate-in fade-in slide-in-from-top-2 mt-1">
+              <Label htmlFor="description" className="flex items-center justify-between text-foreground">
+                <span className="flex items-center gap-1.5"><PenLine className="w-4 h-4 text-primary" aria-hidden="true" /> 指南与素材（支持 Markdown）</span>
+                <button type="button" onClick={() => { setShowDescription(false); setDescription(''); }} className="text-xs text-muted-foreground hover:text-destructive font-medium">
                   清空并收起
                 </button>
               </Label>
               <MarkdownEditor
                 id="description"
-                className="bg-blue-50/30"
+                className="bg-primary-soft/30"
                 placeholder="例如：课本第15页阅读，或者粘贴学习视频链接... 随时点击下方上传附件。"
                 value={description}
                 onValueChange={setDescription}
@@ -680,7 +726,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>取消</Button>
           <Button onClick={handleSave} disabled={loading || !title.trim()}>
-            {loading ? '保存中...' : '保存任务'}
+            {loading ? '保存中…' : '保存任务'}
           </Button>
         </DialogFooter>
       </DialogContent>

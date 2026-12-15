@@ -1,105 +1,228 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Target, Plus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { AlertCircle, CalendarClock, Clock, Plus, Target } from 'lucide-react';
 import { GoalService } from '@/services/goal-service';
 import { type Goal } from '@/lib/types';
-import { GoalCard } from '@/components/goals/goal-card';
+import { formatMinutes, getDeadlineInfo, GoalCard } from '@/components/goals/goal-card';
 import { GoalEditorDialog } from '@/components/goals/goal-editor-dialog';
+import { PageHeader } from '@/components/app/page-header';
+import { SectionHeading } from '@/components/app/section-heading';
+import { StatCard } from '@/components/app/stat-card';
+import { EmptyState } from '@/components/app/empty-state';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Tone } from '@/lib/tones';
+
+const URGENCY_TONE: Record<string, Tone> = {
+  overdue: 'destructive',
+  today: 'sun',
+  soon: 'sun',
+  normal: 'grape',
+};
 
 export default function GoalsPage() {
   const [activeGoals, setActiveGoals] = useState<Goal[]>([]);
   const [completedGoals, setCompletedGoals] = useState<Goal[]>([]);
+  const [progressById, setProgressById] = useState<Record<string, number>>({});
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
-  const fetchGoals = async () => {
+  const fetchGoals = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const allGoals = await GoalService.getAll();
-      
+
       allGoals.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-      
-      setActiveGoals(allGoals.filter(g => g.status === 'ACTIVE' || !g.status));
+
+      const active = allGoals.filter(g => g.status === 'ACTIVE' || !g.status);
       // 将完成或者归档的目标都当作已结束
-      setCompletedGoals(allGoals.filter(g => g.status === 'DONE' || g.status === 'ARCHIVED'));
+      const ended = allGoals.filter(g => g.status === 'DONE' || g.status === 'ARCHIVED');
+
+      const progressTimes = await Promise.all(
+        active.map(goal => GoalService.getGoalProgress(goal.id).catch(() => 0))
+      );
+
+      setActiveGoals(active);
+      setCompletedGoals(ended);
+      setProgressById(
+        active.reduce<Record<string, number>>((acc, goal, index) => {
+          acc[goal.id] = progressTimes[index] || 0;
+          return acc;
+        }, {})
+      );
     } catch (err) {
       console.error('Failed to load goals:', err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchGoals();
-  }, []);
+  }, [fetchGoals]);
+
+  const totalBudget = activeGoals.reduce((sum, goal) => sum + (goal.total_estimated_duration || 0), 0);
+  const totalDone = activeGoals.reduce((sum, goal) => sum + (progressById[goal.id] || 0), 0);
+  const totalRemaining = Math.max(0, totalBudget - totalDone);
+  const overallProgress = totalBudget > 0 ? Math.round((totalDone / totalBudget) * 100) : 0;
+
+  const nearestDeadline = activeGoals
+    .map(goal => ({ goal, info: getDeadlineInfo(goal.deadline) }))
+    .filter((entry): entry is { goal: Goal; info: NonNullable<ReturnType<typeof getDeadlineInfo>> } => entry.info !== null)
+    .sort((a, b) => a.info.days - b.info.days)[0];
+
+  const deadlineTone = nearestDeadline ? URGENCY_TONE[nearestDeadline.info.urgency] : 'slate';
+
+  const openEditor = () => setIsEditorOpen(true);
+
+  const newGoalButton = (
+    <Button onClick={openEditor} className="h-11 w-full gap-2 bg-grape shadow-glow hover:bg-grape-strong sm:h-10 sm:w-auto">
+      <Plus className="size-4" aria-hidden="true" />
+      新目标
+    </Button>
+  );
 
   return (
-    <div className="flex-1 p-4 md:p-8 pt-6 max-w-5xl mx-auto w-full space-y-8 animate-in fade-in duration-500 pb-20">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-3xl font-bold tracking-tight text-gray-900 bg-clip-text text-transparent bg-gradient-to-r from-gray-900 to-gray-600">
-            目标 (Goals)
-          </h2>
-          <p className="text-muted-foreground mt-1">
-            将长期挑战拆解为微小的行动片段，稳步向前。
-          </p>
-        </div>
-        <button
-          onClick={() => setIsEditorOpen(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm transition-all hover:shadow hover:-translate-y-0.5 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span className="font-medium">新目标</span>
-        </button>
-      </div>
+    <div className="space-y-6 animate-rise md:space-y-8">
+      <PageHeader
+        icon={Target}
+        tone="grape"
+        eyebrow="Goals"
+        title="目标"
+        subtitle="将长期挑战拆解为微小的行动片段，稳步向前。"
+        actions={newGoalButton}
+      />
 
       {loading ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-48 rounded-2xl bg-gray-100 animate-pulse" />
-          ))}
-        </div>
-      ) : activeGoals.length === 0 && completedGoals.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-dashed border-gray-200 bg-gray-50/50">
-          <div className="w-16 h-16 rounded-full bg-blue-50 flex items-center justify-center mb-4">
-            <Target className="w-8 h-8 text-blue-500" />
+        <div className="space-y-6 md:space-y-8" aria-busy="true" aria-label="正在加载目标">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+            <Skeleton className="h-[104px] rounded-[20px]" />
+            <Skeleton className="h-[104px] rounded-[20px]" />
+            <Skeleton className="col-span-2 h-[104px] rounded-[20px] lg:col-span-1" />
           </div>
-          <h3 className="text-lg font-medium text-gray-900 mb-1">还没有长期目标</h3>
-          <p className="text-sm text-gray-500 max-w-sm mb-6">
-            设定一个大目标（例如读完一本书、完成一次大作业），然后通过记录进度来循序渐进地完成它。
-          </p>
-          <button
-            onClick={() => setIsEditorOpen(true)}
-            className="flex items-center gap-2 px-6 py-2 bg-white hover:bg-gray-50 text-blue-600 border border-gray-200 rounded-lg font-medium transition-colors shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            开始设定第一个目标
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-10">
-          {activeGoals.length > 0 && (
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {activeGoals.map((goal) => (
-                <GoalCard key={goal.id} goal={goal} onUpdate={fetchGoals} />
+          <div className="space-y-4">
+            <Skeleton className="h-5 w-28 rounded-full" />
+            <div className="grid gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map(i => (
+                <Skeleton key={i} className="h-[220px] rounded-[22px]" />
               ))}
             </div>
-          )}
+          </div>
+        </div>
+      ) : loadError ? (
+        <EmptyState
+          icon={AlertCircle}
+          tone="destructive"
+          title="目标加载失败"
+          description="读取本地数据时出了点问题。重试一次，或稍后回来看看。"
+          action={
+            <Button variant="outline" onClick={fetchGoals} className="h-11 gap-2 sm:h-10">
+              重新加载
+            </Button>
+          }
+        />
+      ) : activeGoals.length === 0 && completedGoals.length === 0 ? (
+        <EmptyState
+          icon={Target}
+          tone="grape"
+          title="还没有长期目标"
+          description="设定一个大目标（例如读完一本书、完成一次大作业），再把时间投入拆成今天能完成的小片段，一步步推进。"
+          action={
+            <Button onClick={openEditor} className="h-11 gap-2 sm:h-10">
+              <Plus className="size-4" aria-hidden="true" />
+              设定第一个目标
+            </Button>
+          }
+        />
+      ) : (
+        <div className="space-y-8">
+          {/* 概览数据 */}
+          <section aria-label="目标概览" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+            <StatCard
+              icon={Target}
+              tone="grape"
+              label="进行中目标"
+              value={activeGoals.length}
+              hint={activeGoals.length > 0 ? `共 ${completedGoals.length} 个已结束` : '从一个新目标开始'}
+              progress={activeGoals.length > 0 ? overallProgress : 0}
+            />
+            <StatCard
+              icon={Clock}
+              tone="sky"
+              label="总剩余时长"
+              value={formatMinutes(totalRemaining)}
+              hint={`预算 ${formatMinutes(totalBudget)} · 已完成 ${overallProgress}%`}
+              progress={overallProgress}
+            />
+            <StatCard
+              icon={CalendarClock}
+              tone={deadlineTone}
+              label="最近截止"
+              value={nearestDeadline ? nearestDeadline.info.shortLabel : '—'}
+              hint={
+                nearestDeadline ? (
+                  <span className="line-clamp-1">
+                    {nearestDeadline.info.dateLabel} · {nearestDeadline.goal.title}
+                  </span>
+                ) : (
+                  '暂无设置截止日期的目标'
+                )
+              }
+              className="col-span-2 lg:col-span-1"
+            />
+          </section>
 
-          {completedGoals.length > 0 && (
-            <div className="space-y-4">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-gray-800">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                已结束的目标
-              </h3>
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 opacity-70 hover:opacity-100 transition-opacity">
-                {completedGoals.map((goal) => (
+          {/* 进行中的目标 */}
+          <section aria-label="进行中的目标" className="space-y-4">
+            <SectionHeading
+              title="进行中"
+              count={activeGoals.length}
+              toneClass="bg-grape"
+              description="按创建时间排列，点击卡片查看进度、片段与日记。"
+            />
+            {activeGoals.length > 0 ? (
+              <div className="grid gap-4 stagger-children sm:gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {activeGoals.map(goal => (
                   <GoalCard key={goal.id} goal={goal} onUpdate={fetchGoals} />
                 ))}
               </div>
-            </div>
-          )}
+            ) : (
+              <EmptyState
+                compact
+                icon={Target}
+                tone="grape"
+                title="暂无进行中的目标"
+                description="新建一个目标，或从下方已结束的目标中重启一个。"
+                action={
+                  <Button variant="secondary" onClick={openEditor} className="h-11 gap-2 sm:h-10">
+                    <Plus className="size-4" aria-hidden="true" />
+                    新目标
+                  </Button>
+                }
+              />
+            )}
+          </section>
+
+          {/* 已结束的目标 */}
+          {completedGoals.length > 0 ? (
+            <section aria-label="已结束的目标" className="space-y-4">
+              <SectionHeading
+                title="已结束"
+                count={completedGoals.length}
+                toneClass="bg-muted-foreground/40"
+                description="完成或归档的目标会收在这里，进入详情可以随时重启。"
+              />
+              <div className="grid gap-4 stagger-children sm:gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {completedGoals.map(goal => (
+                  <GoalCard key={goal.id} goal={goal} onUpdate={fetchGoals} muted />
+                ))}
+              </div>
+            </section>
+          ) : null}
         </div>
       )}
 

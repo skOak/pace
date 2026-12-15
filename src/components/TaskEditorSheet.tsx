@@ -1,14 +1,18 @@
+'use client';
+
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MarkdownEditor } from '@/components/ui/markdown-editor';
 import { TaskService } from '@/services/task-service';
 import { GoalService } from '@/services/goal-service';
 import { Task, TaskStatus, type Goal } from '@/lib/types';
-import { Target } from 'lucide-react';
-import Link from 'next/link';
+import { Target, Star, ThumbsUp, Brain, Sparkles, Clock, CheckCircle2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface TaskEditorSheetProps {
   task: Task | null;
@@ -71,142 +75,172 @@ export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEdito
 
   if (!task) return null;
 
+  const statusLocked = task.status !== TaskStatus.PENDING;
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="!max-w-none w-full sm:!w-[520px] z-[100] overflow-y-auto !px-6 sm:!px-8">
-        <SheetHeader>
-          <SheetTitle>编辑属性</SheetTitle>
+      <SheetContent className="!max-w-none w-full sm:!w-[540px] z-[100] overflow-y-auto !px-0">
+        <SheetHeader className="border-b border-border/70 px-6 pb-4 pt-5">
+          <SheetTitle className="flex items-center gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-primary-soft text-primary-strong">
+              <Sparkles className="size-[18px]" aria-hidden="true" />
+            </span>
+            编辑任务属性
+          </SheetTitle>
           <SheetDescription>
-            可以在随心所欲更新预估时间和任务信息。首次更新时长时会留下认知快照。
+            更新预估时间、难度与指引。首次修改耗时会留下认知快照，方便之后复盘偏差。
           </SheetDescription>
         </SheetHeader>
-        
-        <div className="grid gap-5 py-6">
+
+        <div className="grid gap-5 px-6 py-5">
           {goal && (
-             <div className="flex items-center justify-between p-3.5 rounded-2xl border bg-gradient-to-r from-blue-50 to-indigo-50/50 border-blue-100/50 shadow-sm">
-               <div className="flex items-center gap-3">
-                 <div className="w-8 h-8 rounded-full bg-blue-500 text-white flex items-center justify-center shadow-inner shrink-0">
-                   <Target className="w-4 h-4" />
-                 </div>
-                 <div className="flex flex-col">
-                   <span className="text-[10px] text-blue-600/80 font-bold uppercase tracking-wider mb-0.5">所属长线目标</span>
-                   <span className="text-sm font-semibold text-gray-900 leading-tight">{goal.title}</span>
-                 </div>
-               </div>
-               <Link href={`/goals/${goal.id}`} onClick={() => onOpenChange(false)} className="px-3 py-1.5 text-xs font-semibold bg-white text-blue-600 rounded-lg shadow-sm border border-blue-100 hover:bg-blue-50 transition-colors shrink-0">
-                 查看大目标视频
-               </Link>
-             </div>
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-grape-soft/70 p-3.5 ring-1 ring-grape/15">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-grape text-white">
+                  <Target className="size-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-grape-strong">所属长线目标</span>
+                  <p className="truncate text-sm font-semibold text-foreground">{goal.title}</p>
+                </div>
+              </div>
+              <Link
+                href={`/goals/${goal.id}`}
+                onClick={() => onOpenChange(false)}
+                className="shrink-0 rounded-lg bg-card px-3 py-1.5 text-xs font-bold text-grape-strong ring-1 ring-grape/15 hover:bg-grape-soft"
+              >
+                查看目标
+              </Link>
+            </div>
           )}
 
           <div className="flex flex-col gap-2">
-            <Label className="text-gray-700">任务名称</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} className="bg-gray-50 border-gray-200 focus-visible:ring-blue-500" />
+            <Label htmlFor="editor-title">任务名称</Label>
+            <Input id="editor-title" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
 
-          <div className={`flex items-start space-x-2 p-3 rounded-lg border ${task.status !== TaskStatus.PENDING ? 'bg-gray-50/80 border-gray-200 opacity-80' : 'bg-blue-50/50 border-blue-100'}`}>
-            <input 
-              type="checkbox" 
+          <div
+            className={cn(
+              'flex items-start gap-3 rounded-xl border p-3',
+              statusLocked ? 'border-border bg-muted/40 opacity-80' : 'border-primary/15 bg-primary-soft/50'
+            )}
+          >
+            <input
+              type="checkbox"
+              id="editor-school-done"
               checked={isSchoolDone}
               onChange={(e) => setIsSchoolDone(e.target.checked)}
-              disabled={task.status !== TaskStatus.PENDING}
-              className="mt-0.5 w-4 h-4 text-blue-600 rounded focus:ring-blue-500 border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={statusLocked}
+              className="mt-0.5 size-4 rounded border-input text-primary accent-[var(--primary)]"
             />
             <div className="flex flex-col">
-              <Label className={`cursor-pointer font-medium pb-0 leading-none ${task.status !== TaskStatus.PENDING ? 'text-gray-600' : 'text-blue-800'}`}>
-                在校已完成 (直接结项不计时)
+              <Label htmlFor="editor-school-done" className={cn('cursor-pointer font-medium', statusLocked && 'cursor-not-allowed')}>
+                在校已完成（直接结项，不计时）
               </Label>
-              {task.status !== TaskStatus.PENDING && (
-                <span className="text-[11px] text-gray-400 mt-1 font-normal leading-tight">
-                  任务已开始或已归档，无法更改此项属性。
-                </span>
+              {statusLocked && (
+                <span className="mt-1 text-[11px] text-muted-foreground">任务已开始或归档，无法更改此项属性。</span>
               )}
             </div>
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label className="text-gray-700">预估时长（分钟）</Label>
-            <Input
-              type="number"
-              value={estTime}
-              onChange={(e) => setEstTime(e.target.value)}
-              disabled={isSchoolDone || task.status === TaskStatus.COMPLETED}
-              className="bg-gray-50 border-gray-200 disabled:opacity-75 disabled:cursor-not-allowed"
-            />
-            <div className="bg-orange-50/60 p-2.5 rounded-md border border-orange-100/50">
-              <p className="text-xs text-orange-700/80 font-medium">
-                {task.initial_estimated_duration !== undefined ? `📝 初始快照时长: ${task.initial_estimated_duration} 分钟` : '💡 这是你第一次预估，后续修改将以此为初始定锚并作快照保留。'}
-              </p>
+            <Label htmlFor="editor-est">预估时长（分钟）</Label>
+            <div className="relative">
+              <Clock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                id="editor-est"
+                type="number"
+                inputMode="numeric"
+                value={estTime}
+                onChange={(e) => setEstTime(e.target.value)}
+                disabled={isSchoolDone || task.status === TaskStatus.COMPLETED}
+                className="pl-9"
+              />
+            </div>
+            <div className="rounded-xl bg-sun-soft/60 p-2.5 text-[11px] font-medium leading-relaxed text-sun-strong">
+              {task.initial_estimated_duration !== undefined
+                ? `初始快照时长：${task.initial_estimated_duration} 分钟。本次修改不会覆盖它。`
+                : '这是你第一次预估，后续修改会以此为初始定锚并保留快照。'}
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label className="text-gray-700">标签（逗号/空格/分号分隔）</Label>
-            <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="数学, 作业" className="bg-gray-50 border-gray-200" />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="editor-tags">标签（逗号 / 空格 / 分号分隔）</Label>
+            <Input id="editor-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="数学, 作业" />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-2 p-3 bg-gray-50 rounded-xl border border-gray-100">
-              <Label className="text-gray-700 mb-1">难度评估</Label>
-              <div className="flex space-x-1.5 h-10 items-center justify-center bg-white rounded-lg border border-gray-200 shadow-sm cursor-pointer" onClick={(e) => {
-                 let target = e.target as HTMLElement;
-                 if(target.tagName !== 'BUTTON') { setDifficulty(0) }
-              }}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/30 p-3">
+              <Label className="text-muted-foreground">难度评估</Label>
+              <div className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-card ring-1 ring-border/70">
                 {[1, 2, 3].map(level => (
                   <button
                     key={level}
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); setDifficulty(level) }}
-                    className={`text-2xl transition-all duration-300 ${difficulty >= level ? 'scale-110 opacity-100 drop-shadow-md' : 'opacity-30 grayscale hover:opacity-100 hover:grayscale-0'}`}
+                    onClick={() => setDifficulty(difficulty === level ? 0 : level)}
+                    aria-label={`难度 ${level} 星`}
+                    aria-pressed={difficulty >= level}
+                    className="flex size-9 items-center justify-center rounded-lg transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                   >
-                    ⭐
+                    <Star
+                      className={cn('size-5', difficulty >= level ? 'fill-sun text-sun' : 'text-border')}
+                      aria-hidden="true"
+                    />
                   </button>
                 ))}
               </div>
             </div>
-            
-            <div className="flex flex-col gap-2 p-3 bg-gray-50 rounded-xl border border-gray-100">
-              <Label className="text-gray-700 mb-1">信心指数</Label>
-              <div className="flex space-x-3 h-10 items-center justify-center bg-white rounded-lg border border-gray-200 shadow-sm">
+
+            <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/30 p-3">
+              <Label className="text-muted-foreground">信心指数</Label>
+              <div className="flex h-10 items-center justify-center gap-2 rounded-lg bg-card ring-1 ring-border/70">
                 <button
                   type="button"
-                  onClick={() => setConfidence(true)}
-                  className={`text-3xl transition-all duration-300 ${confidence === true ? 'scale-110 opacity-100 drop-shadow-md' : 'opacity-30 grayscale hover:opacity-100 hover:grayscale-0'}`}
-                  title="成竹在胸"
+                  onClick={() => setConfidence(confidence === true ? undefined : true)}
+                  aria-label="成竹在胸"
+                  aria-pressed={confidence === true}
+                  className={cn(
+                    'flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors',
+                    confidence === true ? 'bg-mint-soft text-mint-strong' : 'text-muted-foreground hover:bg-muted'
+                  )}
                 >
-                  😎
+                  <ThumbsUp className="size-3.5" aria-hidden="true" /> 有把握
                 </button>
-                <div className="w-[1px] h-6 bg-gray-200 mx-1"></div>
                 <button
                   type="button"
-                  onClick={() => setConfidence(false)}
-                  className={`text-3xl transition-all duration-300 ${confidence === false ? 'scale-110 opacity-100 drop-shadow-md' : 'opacity-30 grayscale hover:opacity-100 hover:grayscale-0'}`}
-                  title="需要思考"
+                  onClick={() => setConfidence(confidence === false ? undefined : false)}
+                  aria-label="需要思考"
+                  aria-pressed={confidence === false}
+                  className={cn(
+                    'flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors',
+                    confidence === false ? 'bg-sun-soft text-sun-strong' : 'text-muted-foreground hover:bg-muted'
+                  )}
                 >
-                  🤔
+                  <Brain className="size-3.5" aria-hidden="true" /> 要想想
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 mt-2">
-            <Label className="text-gray-700 flex justify-between items-center">
+          <div className="flex flex-col gap-2">
+            <Label className="flex items-center justify-between">
               <span>任务指引或富文本</span>
-              <span className="text-[10px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded font-mono">Markdown</span>
+              <Badge variant="primary" size="sm" className="rounded-full">Markdown</Badge>
             </Label>
             <MarkdownEditor
-              value={description} 
-              onValueChange={setDescription} 
-              className="font-mono text-sm leading-relaxed bg-white"
-              placeholder="# 步骤 1\n\n可以粘贴 markdown 或者 B 站、YouTube 等外链，随时可点击下方按钮上传附件。\n"
+              value={description}
+              onValueChange={setDescription}
+              className="font-mono text-sm leading-relaxed bg-card"
+              placeholder="# 步骤 1&#10;&#10;可以粘贴 Markdown，或 B 站、YouTube 等外链，随时点击下方按钮上传附件。&#10;"
             />
           </div>
-
         </div>
 
-        <div className="flex justify-end gap-3 pb-8 mt-4 pt-4 border-t border-gray-100">
-          <Button variant="outline" className="border-gray-200 text-gray-600 hover:bg-gray-100" onClick={() => onOpenChange(false)}>取消</Button>
-          <Button className="bg-blue-600 hover:bg-blue-700 px-8" onClick={handleSave} disabled={loading || !title.trim()}>保存变更</Button>
+        <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border/70 bg-card/95 px-6 py-4 backdrop-blur">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>取消</Button>
+          <Button onClick={handleSave} disabled={loading || !title.trim()}>
+            {loading ? '保存中…' : (<><CheckCircle2 className="size-4" aria-hidden="true" /> 保存变更</>)}
+          </Button>
         </div>
       </SheetContent>
     </Sheet>

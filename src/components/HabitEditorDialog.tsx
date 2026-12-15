@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { PenLine, Trash2, Star, StarHalf } from 'lucide-react';
+import { PenLine, Star, Repeat, Zap, Coffee, ShieldCheck, CircleHelp, Sparkles } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MarkdownEditor } from '@/components/ui/markdown-editor';
@@ -17,6 +17,7 @@ import {
 import { HabitService } from '@/services/habit-service';
 import type { HabitTemplate } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { TONE } from '@/lib/tones';
 
 interface HabitEditorDialogProps {
   open: boolean;
@@ -32,15 +33,15 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
   const [title, setTitle] = useState('');
   const [estTime, setEstTime] = useState<string>('25');
   const [tags, setTags] = useState('');
-  
+
   const [frequencyType, setFrequencyType] = useState<'Weekly' | 'Monthly'>('Weekly');
   const [weeklyRule, setWeeklyRule] = useState<number[]>([1, 2, 3, 4, 5]);
   const [monthlyRule, setMonthlyRule] = useState<number[]>([1]);
-  
+
   const [endType, setEndType] = useState<'never' | 'date' | 'occurrences'>('never');
   const [endDate, setEndDate] = useState<string>('');
   const [endOccurrences, setEndOccurrences] = useState<string>('10');
-  
+
   const [status, setStatus] = useState<'active' | 'paused' | 'archived'>('active');
   const [description, setDescription] = useState('');
   const [showDescription, setShowDescription] = useState(false);
@@ -55,18 +56,18 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
         setTitle(habit.title);
         setEstTime(habit.estimated_duration.toString());
         setTags(habit.tags.join(', '));
-        
+
         setFrequencyType(habit.frequency_type);
         if (habit.frequency_type === 'Weekly') {
           setWeeklyRule([...habit.frequency_rule]);
         } else {
           setMonthlyRule([...habit.frequency_rule]);
         }
-        
+
         setEndType(habit.end_type || 'never');
         setEndDate(habit.end_date || '');
         setEndOccurrences(habit.end_occurrences ? habit.end_occurrences.toString() : '10');
-        
+
         setStatus(habit.status || 'active');
         setDescription(habit.description || '');
         setShowDescription(!!habit.description);
@@ -109,12 +110,12 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
   const getSummaryText = () => {
     const currentRule = frequencyType === 'Weekly' ? weeklyRule : monthlyRule;
     if (currentRule.length === 0) return '未选择任何日期，模板将不会自动生成任务';
-    
+
     if (frequencyType === 'Weekly') {
       if (currentRule.length === 7) return '每天自动在“今天”生成任务';
       if (currentRule.join(',') === '1,2,3,4,5') return '每逢上学日 (周一至五) 自动生成';
       if (currentRule.join(',') === '6,7') return '每逢周末自动生成';
-      
+
       const days = currentRule.map(d => WEEKDAYS[d - 1]).join(', ');
       return `每逢周 [${days}] 自动在“今天”生成任务`;
     } else {
@@ -130,7 +131,7 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
     try {
       const tagArray = tags.split(/[,，\s;；]+/).map(t => t.trim()).filter(Boolean);
       const estTimeNum = parseInt(estTime, 10) || 25;
-      
+
       const habitData = {
         title: title.trim(),
         estimated_duration: estTimeNum,
@@ -153,7 +154,7 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
         const newId = await HabitService.create(habitData);
         onSave(newId);
       }
-      
+
       onOpenChange(false);
     } catch (e) {
       console.error('Failed to save habit', e);
@@ -163,19 +164,25 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
   };
 
   const currentRule = frequencyType === 'Weekly' ? weeklyRule : monthlyRule;
+  const pillBase = 'rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors';
+  const segmentButton = 'flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors';
 
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-[450px] max-h-[90vh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle>{habit ? '编辑习惯模板' : '创建习惯模板'}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2.5">
+            <span className={cn('flex size-10 items-center justify-center rounded-2xl ring-1 ring-inset', TONE.mint.chip, TONE.mint.border)}>
+              <Repeat className="size-5" aria-hidden="true" />
+            </span>
+            {habit ? '编辑习惯模板' : '创建习惯模板'}
+          </DialogTitle>
           <DialogDescription>
             设定期望培养的习惯节奏，应用会在对应日期自动生成任务。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-4">
+        <div className="grid gap-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="title">习惯名称</Label>
             <Input
@@ -186,8 +193,8 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
             />
           </div>
 
-          <div className="flex gap-4">
-            <div className="flex flex-col gap-2 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <div className="flex flex-1 flex-col gap-2">
               <Label htmlFor="estTime">常规预估时长 (分钟)</Label>
               <Input
                 id="estTime"
@@ -196,9 +203,10 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
                 onChange={(e) => setEstTime(e.target.value)}
                 min="1"
                 max="1440"
+                className="tabular-nums"
               />
             </div>
-            <div className="flex flex-col gap-2 flex-1">
+            <div className="flex flex-1 flex-col gap-2">
               <Label htmlFor="tags">分类标签</Label>
               <Input
                 id="tags"
@@ -209,18 +217,34 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 mt-2">
-            <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-3 rounded-2xl bg-muted/50 p-3">
+            <div className="flex items-center justify-between gap-3">
               <Label>重复规则</Label>
-              <div className="bg-gray-100 p-1 rounded-lg flex items-center gap-1">
-                <button 
-                  className={cn("text-xs px-3 py-1 rounded-md transition-colors", frequencyType === 'Weekly' ? "bg-white text-blue-600 shadow-sm font-medium" : "text-gray-500 hover:text-gray-700")}
+              <div className="flex rounded-xl bg-card p-1 ring-1 ring-border" role="group" aria-label="重复类型">
+                <button
+                  type="button"
+                  aria-pressed={frequencyType === 'Weekly'}
+                  className={cn(
+                    segmentButton,
+                    'focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                    frequencyType === 'Weekly'
+                      ? 'bg-primary text-primary-foreground shadow-[0_6px_14px_-8px_rgb(79_91_247/0.8)]'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
                   onClick={() => setFrequencyType('Weekly')}
                 >
                   按周
                 </button>
-                <button 
-                  className={cn("text-xs px-3 py-1 rounded-md transition-colors", frequencyType === 'Monthly' ? "bg-white text-blue-600 shadow-sm font-medium" : "text-gray-500 hover:text-gray-700")}
+                <button
+                  type="button"
+                  aria-pressed={frequencyType === 'Monthly'}
+                  className={cn(
+                    segmentButton,
+                    'focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                    frequencyType === 'Monthly'
+                      ? 'bg-primary text-primary-foreground shadow-[0_6px_14px_-8px_rgb(79_91_247/0.8)]'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
                   onClick={() => setFrequencyType('Monthly')}
                 >
                   按月
@@ -230,17 +254,21 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
 
             {frequencyType === 'Weekly' ? (
               <div className="space-y-3">
-                <div className="flex justify-between items-center gap-1">
+                <div className="flex items-center gap-1">
                   {WEEKDAYS.map((day, idx) => {
                     const val = idx + 1;
                     const selected = weeklyRule.includes(val);
                     return (
                       <button
                         key={val}
+                        type="button"
+                        aria-pressed={selected}
                         onClick={() => toggleRule(val)}
                         className={cn(
-                          "w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium transition-all",
-                          selected ? "bg-blue-600 text-white shadow-md shadow-blue-500/20" : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+                          'h-11 min-w-0 flex-1 rounded-xl text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                          selected
+                            ? 'bg-primary text-primary-foreground shadow-[0_6px_14px_-8px_rgb(79_91_247/0.8)]'
+                            : 'bg-card text-muted-foreground ring-1 ring-border ring-inset hover:bg-muted hover:text-foreground'
                         )}
                       >
                         {day}
@@ -248,11 +276,11 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
                     );
                   })}
                 </div>
-                <div className="flex gap-2">
-                  <button className="text-xs px-3 py-1.5 rounded-full border border-gray-200 text-gray-600 hover:bg-gray-50" onClick={() => setWeeklyPreset('everyday')}>每天</button>
-                  <button className="text-xs px-3 py-1.5 rounded-full border border-gray-200 text-gray-600 hover:bg-gray-50" onClick={() => setWeeklyPreset('schooldays')}>上学日</button>
-                  <button className="text-xs px-3 py-1.5 rounded-full border border-gray-200 text-gray-600 hover:bg-gray-50" onClick={() => setWeeklyPreset('weekends')}>周末</button>
-                  <button className="text-xs px-3 py-1.5 rounded-full border border-gray-200 text-gray-400 hover:bg-gray-100 ml-auto" onClick={() => setWeeklyPreset('clear')}>清空</button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button className={cn(pillBase, 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setWeeklyPreset('everyday')}>每天</button>
+                  <button className={cn(pillBase, 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setWeeklyPreset('schooldays')}>上学日</button>
+                  <button className={cn(pillBase, 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setWeeklyPreset('weekends')}>周末</button>
+                  <button className={cn(pillBase, 'ml-auto border-transparent text-muted-foreground/80 hover:bg-destructive-soft hover:text-destructive')} onClick={() => setWeeklyPreset('clear')}>清空</button>
                 </div>
               </div>
             ) : (
@@ -262,10 +290,14 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
                   return (
                     <button
                       key={day}
+                      type="button"
+                      aria-pressed={selected}
                       onClick={() => toggleRule(day)}
                       className={cn(
-                        "h-8 rounded-md flex items-center justify-center text-xs font-medium transition-all",
-                        selected ? "bg-blue-600 text-white shadow-sm" : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+                        'flex h-9 items-center justify-center rounded-lg text-xs font-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                        selected
+                          ? 'bg-primary text-primary-foreground shadow-[0_6px_14px_-8px_rgb(79_91_247/0.8)]'
+                          : 'bg-card text-muted-foreground ring-1 ring-border ring-inset hover:bg-muted hover:text-foreground'
                       )}
                     >
                       {day}
@@ -274,61 +306,83 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
                 })}
               </div>
             )}
-            
-            <p className="text-xs text-blue-700 bg-blue-50 p-2 rounded-lg font-medium border border-blue-100 mt-1">
+
+            <p className={cn('flex items-start gap-2 rounded-xl px-3 py-2 text-xs font-medium', TONE.mint.soft, TONE.mint.softText)}>
+              <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
               {getSummaryText()}
             </p>
           </div>
-          
-          <div className="flex flex-col gap-2 mt-2 pt-4 border-t border-gray-100">
+
+          <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
             <Label>结束重复</Label>
-            <div className="flex gap-2 mt-1">
-               <button 
-                  className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors", endType === 'never' ? "border-blue-500 bg-blue-50 text-blue-700 font-medium" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
-                  onClick={() => setEndType('never')}
-               >
-                 一直重复
-               </button>
-               <button 
-                  className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors", endType === 'date' ? "border-blue-500 bg-blue-50 text-blue-700 font-medium" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
-                  onClick={() => setEndType('date')}
-               >
-                 按日期结束
-               </button>
-               <button 
-                  className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors", endType === 'occurrences' ? "border-blue-500 bg-blue-50 text-blue-700 font-medium" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
-                  onClick={() => setEndType('occurrences')}
-               >
-                 按次数结束
-               </button>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                aria-pressed={endType === 'never'}
+                className={cn(
+                  pillBase,
+                  endType === 'never'
+                    ? 'border-primary bg-primary-soft text-primary-strong'
+                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                onClick={() => setEndType('never')}
+              >
+                一直重复
+              </button>
+              <button
+                type="button"
+                aria-pressed={endType === 'date'}
+                className={cn(
+                  pillBase,
+                  endType === 'date'
+                    ? 'border-primary bg-primary-soft text-primary-strong'
+                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                onClick={() => setEndType('date')}
+              >
+                按日期结束
+              </button>
+              <button
+                type="button"
+                aria-pressed={endType === 'occurrences'}
+                className={cn(
+                  pillBase,
+                  endType === 'occurrences'
+                    ? 'border-primary bg-primary-soft text-primary-strong'
+                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                onClick={() => setEndType('occurrences')}
+              >
+                按次数结束
+              </button>
             </div>
             {endType === 'date' && (
-              <div className="mt-2 animate-in fade-in slide-in-from-top-1">
-                 <Input 
-                   type="date" 
-                   value={endDate}
-                   onChange={(e) => setEndDate(e.target.value)}
-                   className="w-full sm:w-1/2"
-                 />
+              <div className="mt-1 animate-in fade-in slide-in-from-top-1">
+                <Input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full sm:w-1/2"
+                />
               </div>
             )}
             {endType === 'occurrences' && (
-              <div className="mt-2 flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
-                 <span className="text-sm text-gray-600">共重复</span>
-                 <Input 
-                   type="number" 
-                   value={endOccurrences}
-                   onChange={(e) => setEndOccurrences(e.target.value)}
-                   className="w-20"
-                   min="1"
-                 />
-                 <span className="text-sm text-gray-600">次后结束</span>
+              <div className="mt-1 flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
+                <span className="text-sm text-muted-foreground">共重复</span>
+                <Input
+                  type="number"
+                  value={endOccurrences}
+                  onChange={(e) => setEndOccurrences(e.target.value)}
+                  className="w-20 tabular-nums"
+                  min="1"
+                />
+                <span className="text-sm text-muted-foreground">次后结束</span>
               </div>
             )}
           </div>
 
           {/* 选项组：难度与信心 */}
-          <div className="flex items-center justify-between gap-4 mt-2">
+          <div className="flex flex-wrap items-end justify-between gap-4 border-t border-border/70 pt-4">
             <div className="flex flex-col gap-2">
               <Label>任务难度指数</Label>
               <div className="flex gap-1.5">
@@ -336,58 +390,70 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
                   <button
                     key={level}
                     type="button"
+                    aria-label={`难度 ${level} 星`}
+                    aria-pressed={difficulty === level}
                     onClick={() => setDifficulty(level)}
                     className={cn(
-                      "w-7 h-7 flex items-center justify-center rounded-full transition-all border",
-                      difficulty >= level ? "bg-orange-100 border-orange-200 text-orange-500" : "bg-gray-50 border-gray-100 text-gray-300 hover:bg-gray-100"
+                      'flex size-8 items-center justify-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                      difficulty >= level
+                        ? 'border-sun/40 bg-sun-soft text-sun-strong'
+                        : 'border-border bg-muted text-muted-foreground/50 hover:text-muted-foreground'
                     )}
                   >
-                    <Star className={cn("w-4 h-4", difficulty >= level && "fill-current")} />
+                    <Star className={cn('size-4', difficulty >= level && 'fill-current')} aria-hidden="true" />
                   </button>
                 ))}
               </div>
             </div>
-            
+
             <div className="flex flex-col gap-2">
               <Label>信心指标</Label>
               <button
                 type="button"
+                aria-pressed={confidence}
                 onClick={() => setConfidence(!confidence)}
                 className={cn(
-                  "px-4 h-8 rounded-full text-xs font-medium border flex items-center justify-center transition-all",
-                  confidence 
-                    ? "bg-emerald-50 border-emerald-200 text-emerald-700" 
-                    : "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                  'flex h-9 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                  confidence
+                    ? 'border-mint/30 bg-mint-soft text-mint-strong'
+                    : 'border-sun/30 bg-sun-soft text-sun-strong hover:bg-sun/20'
                 )}
               >
-                {confidence ? '成竹在胸 ✌️' : '需要反思 🤔'}
+                {confidence ? <ShieldCheck className="size-4" aria-hidden="true" /> : <CircleHelp className="size-4" aria-hidden="true" />}
+                {confidence ? '成竹在胸' : '需要反思'}
               </button>
             </div>
           </div>
 
           {/* 渐进式披露：详情（Markdown） */}
           {!showDescription ? (
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={() => setShowDescription(true)}
-              className="flex items-center gap-1.5 text-sm text-blue-500 hover:text-blue-700 font-medium w-fit mt-1 group transition-all"
+              className="group flex w-fit items-center gap-2 rounded-xl text-sm font-semibold text-primary-strong transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
             >
-              <div className="w-6 h-6 rounded-full bg-blue-50 flex items-center justify-center group-hover:bg-blue-100 transition-colors">
-                 <PenLine className="w-3.5 h-3.5" />
-              </div>
+              <span className="flex size-7 items-center justify-center rounded-lg bg-primary-soft text-primary-strong transition-colors group-hover:bg-primary/15">
+                <PenLine className="size-3.5" aria-hidden="true" />
+              </span>
               添加习惯详情指引或视频素材 (可选)
             </button>
           ) : (
-            <div className="flex flex-col gap-2 animate-in fade-in slide-in-from-top-2 mt-1">
-              <Label htmlFor="description" className="flex items-center justify-between text-gray-700">
-                <span className="flex items-center gap-1.5"><PenLine className="w-4 h-4 text-blue-500" /> 指南与素材 (Markdown)</span>
-                <button type="button" onClick={() => { setShowDescription(false); setDescription(''); }} className="text-xs text-gray-400 hover:text-red-500 font-medium">
+            <div className="mt-1 flex flex-col gap-2 animate-in fade-in slide-in-from-top-2">
+              <Label htmlFor="description" className="flex items-center justify-between text-muted-foreground">
+                <span className="flex items-center gap-1.5">
+                  <PenLine className="size-4 text-primary-strong" aria-hidden="true" /> 指南与素材 (Markdown)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setShowDescription(false); setDescription(''); }}
+                  className="text-xs font-medium text-muted-foreground hover:text-destructive"
+                >
                   清空并收起
                 </button>
               </Label>
               <MarkdownEditor
                 id="description"
-                className="bg-blue-50/30"
+                className="rounded-xl border-border bg-muted/30 focus-within:ring-primary/25"
                 placeholder="例如：每日打卡动作要点，支持贴入 B 站视频链接、随时可点击下方按钮上传附件..."
                 value={description}
                 onValueChange={setDescription}
@@ -396,47 +462,54 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
           )}
 
           {habit && (
-            <div className="flex flex-col gap-2 mt-2 pt-4 border-t border-gray-100">
-              <Label className="text-gray-700">执行状态</Label>
-              <div className="flex bg-gray-100 p-1 rounded-lg w-fit">
+            <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
+              <Label>执行状态</Label>
+              <div className="flex w-fit rounded-xl bg-muted p-1 ring-1 ring-border" role="group" aria-label="执行状态">
                 <button
                   type="button"
+                  aria-pressed={status === 'active'}
                   onClick={() => setStatus('active')}
                   className={cn(
-                    "text-xs px-4 py-1.5 rounded-md transition-all font-medium flex items-center gap-1.5",
-                    status === 'active' ? "bg-white text-blue-600 shadow-sm" : "text-gray-500 hover:text-gray-700"
+                    'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                    status === 'active' ? 'bg-card text-mint-strong shadow-soft' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  🚀 激活中
+                  <Zap className="size-3.5" aria-hidden="true" />
+                  激活中
                 </button>
                 <button
                   type="button"
+                  aria-pressed={status === 'paused'}
                   onClick={() => setStatus('paused')}
                   className={cn(
-                    "text-xs px-4 py-1.5 rounded-md transition-all font-medium flex items-center gap-1.5",
-                    status === 'paused' ? "bg-white text-orange-600 shadow-sm" : "text-gray-500 hover:text-gray-700"
+                    'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
+                    status === 'paused' ? 'bg-card text-sun-strong shadow-soft' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  🏖️ 临时放假
+                  <Coffee className="size-3.5" aria-hidden="true" />
+                  临时放假
                 </button>
               </div>
-              <p className="text-xs text-gray-400 mt-1">
-                {status === 'active' 
-                  ? '系统将根据规则为你自动生成打卡任务。' 
+              <p className="text-xs text-muted-foreground">
+                {status === 'active'
+                  ? '系统将根据规则为你自动生成打卡任务。'
                   : '放假期间，该习惯将暂停自动生成任务，历史数据仍会保留。'}
               </p>
             </div>
           )}
         </div>
 
-        <DialogFooter className="flex items-center w-full justify-end gap-2">
-          <Button variant="outline" className="w-full sm:w-auto" onClick={() => onOpenChange(false)}>取消</Button>
-          <Button className="w-full sm:w-auto" onClick={handleSave} disabled={loading || !title.trim() || currentRule.length === 0}>
+        <DialogFooter className="flex w-full items-center justify-end gap-2">
+          <Button variant="outline" className="h-11 w-full sm:h-10 sm:w-auto" onClick={() => onOpenChange(false)}>取消</Button>
+          <Button
+            className="h-11 w-full bg-mint-strong text-white shadow-[0_10px_24px_-12px_rgb(16_201_167/0.7)] hover:brightness-95 sm:h-10 sm:w-auto"
+            onClick={handleSave}
+            disabled={loading || !title.trim() || currentRule.length === 0}
+          >
             {loading ? '保存中...' : '保存习惯'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    </>
   );
 }

@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Task } from '@/lib/types';
 import { TaskExecutionService } from '@/services/task-execution-service';
 import { ExecutionLogService } from '@/services/execution-log-service';
+import { TimerReset } from 'lucide-react';
 
 interface GhostTimerDialogProps {
   task: Task | null;
@@ -67,8 +68,8 @@ export function GhostTimerDialog({ task, open, onOpenChange, onSaved }: GhostTim
       
       onOpenChange(false);
       onSaved();
-    } catch (err: any) {
-      setError(err.message || '保存失败');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败');
     } finally {
       setLoading(false);
     }
@@ -80,8 +81,11 @@ export function GhostTimerDialog({ task, open, onOpenChange, onSaved }: GhostTim
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle className="text-orange-600 flex items-center gap-2">
-            <span>⏱️</span> 异常时长纠偏
+          <DialogTitle className="flex items-center gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-sun-soft text-sun-strong">
+              <TimerReset className="size-[18px]" aria-hidden="true" />
+            </span>
+            异常时长纠偏
           </DialogTitle>
           <DialogDescription>
             任务 <strong>{task.title}</strong> 的运行时间异常（超过4小时且未手动停止），系统已自动将其挂起。你到底做到了几点？请修正结束时间。
@@ -89,17 +93,17 @@ export function GhostTimerDialog({ task, open, onOpenChange, onSaved }: GhostTim
         </DialogHeader>
         
         <div className="space-y-4 py-4">
-          {error && <div className="text-red-500 text-sm font-medium bg-red-50 p-3 rounded-xl">{error}</div>}
+          {error && <div className="rounded-xl bg-destructive-soft p-3 text-sm font-medium text-destructive">{error}</div>}
           
           <div className="space-y-2">
-            <label className="text-sm font-bold text-gray-700">实际结束时间</label>
+            <label className="text-sm font-semibold text-foreground">实际结束时间</label>
             <Input 
               type="time" 
               value={endTime} 
               onChange={e => setEndTime(e.target.value)} 
-              className="rounded-xl font-mono"
+              className="font-mono"
             />
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-muted-foreground">
               记录的开始时间: {new Date(startTimeMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </p>
           </div>
@@ -107,7 +111,7 @@ export function GhostTimerDialog({ task, open, onOpenChange, onSaved }: GhostTim
         
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>稍后处理</Button>
-          <Button onClick={handleSubmit} disabled={loading} className="bg-orange-500 hover:bg-orange-600">确定修正</Button>
+          <Button onClick={handleSubmit} disabled={loading} variant="warning">确定修正</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

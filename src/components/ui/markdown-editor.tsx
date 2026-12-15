@@ -69,9 +69,9 @@ export function MarkdownEditor({ value, onValueChange, className, ...props }: Ma
         : `\n[${file.name || "file"}](${fileUrl})\n`;
       
       onValueChange(value + markdownAttachment);
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
-      alert(error.message || "上传期间发生错误");
+      alert(error instanceof Error ? error.message : '上传期间发生错误');
     } finally {
       setUploading(false);
     }
@@ -117,7 +117,7 @@ export function MarkdownEditor({ value, onValueChange, className, ...props }: Ma
 
   return (
     <>
-    <div className={cn("relative group border rounded-md border-gray-200 bg-gray-50 focus-within:ring-2 focus-within:ring-blue-500 transition-all", className)}>
+    <div className={cn("relative group rounded-xl border border-input bg-card transition-all hover:border-primary/25 focus-within:border-primary/60 focus-within:ring-[3px] focus-within:ring-primary/15", className)}>
       <Textarea 
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
@@ -139,13 +139,13 @@ export function MarkdownEditor({ value, onValueChange, className, ...props }: Ma
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 hover:text-blue-600 bg-white hover:bg-blue-50 border border-gray-200 rounded-md transition-colors disabled:opacity-50 shadow-sm"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-primary-strong hover:bg-primary-soft/50 disabled:opacity-50 shadow-sm"
             >
             {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
             {uploading ? "正在上传..." : "上传附件"}
             </button>
         </div>
-        <div className="text-[10px] text-gray-400 font-mono pr-2">
+        <div className="text-[10px] text-muted-foreground font-mono pr-2">
             支持拖拽 / 剪贴板粘贴快速上传
         </div>
       </div>
@@ -154,7 +154,7 @@ export function MarkdownEditor({ value, onValueChange, className, ...props }: Ma
       open={unauthOpen}
       onOpenChange={setUnauthOpen}
       title={
-        <div className="flex items-center gap-2 text-orange-600">
+        <div className="flex items-center gap-2 text-sun-strong">
           <AlertCircle className="w-5 h-5 pb-0.5" />
           需要登录
         </div>

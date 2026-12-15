@@ -10,6 +10,7 @@ import { db, hardResetDatabase } from '@/lib/db'
 import { DataService } from '@/services/data-service'
 import { SettingsService } from '@/services/settings-service'
 import { ALLOWED_EMAIL_DOMAINS } from '@/lib/constants'
+import { Cloud, AlertTriangle, CheckCircle2, Lightbulb, ShieldAlert, ArrowRight } from 'lucide-react'
 
 export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onOpenChange: (o: boolean) => void }) {
   const { refreshAuth } = useAuth()
@@ -203,9 +204,9 @@ export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onO
       }
 
       await executeWipeAndLogin(token);
-    } catch (e: any) {
+    } catch (e) {
       console.error(e);
-      alert(e.message || '上传合并失败，请重试');
+      alert(e instanceof Error ? e.message : '上传合并失败，请重试');
       setLoading(false);
     }
   }
@@ -233,21 +234,29 @@ export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onO
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{step === 'login' ? '登录 Pace 账号' : '发现离线数据冲突'}</DialogTitle>
+          <div className={`mb-1 flex size-11 items-center justify-center rounded-2xl ${step === 'login' ? 'bg-primary-soft text-primary-strong' : 'bg-sun-soft text-sun-strong'}`}>
+            {step === 'login' ? <Cloud className="size-5" aria-hidden="true" /> : <ShieldAlert className="size-5" aria-hidden="true" />}
+          </div>
+          <DialogTitle>{step === 'login' ? '云接管 · 登录 Pace 账号' : '发现离线数据冲突'}</DialogTitle>
+          {step === 'login' && (
+            <DialogDescription className="pt-1">
+              登录后会把本地数据安全同步到云端，并在多设备之间保持一致。
+            </DialogDescription>
+          )}
         </DialogHeader>
         {step === 'login' ? (
           <div className="space-y-4 pt-4">
             <div className="flex flex-col gap-1 text-sm">
-              <label className="font-medium text-gray-700">登录邮箱</label>
+              <label className="font-medium text-foreground">登录邮箱</label>
               <div className="flex relative">
                 <Input
                   placeholder="邮箱账号 (如: simon)"
                   value={emailPrefix}
                   onChange={e => setEmailPrefix(e.target.value)}
-                  className="rounded-e-none border-r-0 focus-visible:z-10 focus-visible:ring-1"
+                  className="rounded-e-none border-r-0 focus-visible:z-10"
                 />
                 <select
-                  className="border border-gray-200 rounded-e-md focus:outline-none focus:ring-1 focus:ring-gray-300 px-2 bg-gray-50 text-gray-600 appearance-none w-36 cursor-pointer"
+                  className="h-10 rounded-e-xl border border-l-0 border-input bg-muted/50 px-2 text-sm text-muted-foreground outline-none focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/15 w-36 cursor-pointer"
                   value={emailDomain}
                   onChange={e => setEmailDomain(e.target.value)}
                 >
@@ -258,8 +267,8 @@ export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onO
               </div>
             </div>
             <div className="flex gap-2">
-              <Input placeholder="邮件验证码" value={code} onChange={e => setCode(e.target.value)} />
-              <Button onClick={handleSendCode} disabled={loading || !emailPrefix || !turnstileToken || !agreed} className="disabled:cursor-not-allowed">获取</Button>
+              <Input placeholder="邮件验证码" value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" />
+              <Button onClick={handleSendCode} disabled={loading || !emailPrefix || !turnstileToken || !agreed} variant="outline" className="shrink-0">获取验证码</Button>
             </div>
 
             <div className="my-2 flex flex-col items-center gap-1 justify-center min-h-[65px]">
@@ -280,22 +289,21 @@ export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onO
                 }}
               />
               {process.env.NODE_ENV !== 'production' && (
-                <p className="text-[10px] text-gray-400 text-center leading-tight">
-                  💡 开发提示：目前的 Turnstile 为测试配置，正式编译会自动隐藏此栏。<br />
-                  内测阶段可使用任意邮箱地址，并输入万能验证码 <b>888888</b>
+                <p className="flex items-center justify-center gap-1.5 text-[10px] text-muted-foreground/80 text-center leading-tight">
+                  <Lightbulb className="size-3 shrink-0" aria-hidden="true" /> 开发提示：测试配置仅用于内测，可使用任意邮箱 + 万能验证码 <b className="text-foreground">888888</b>
                 </p>
               )}
             </div>
 
             {errorMsg && (
-              <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg flex items-start gap-2 animate-in fade-in zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:zoom-out-95 duration-200">
-                <span className="text-base leading-none">⚠️</span>
+              <div className="flex items-start gap-2 rounded-xl border border-destructive/15 bg-destructive-soft p-3 text-sm text-destructive animate-in fade-in">
+                <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
                 <span className="font-medium">{errorMsg}</span>
               </div>
             )}
             {successMsg && (
-              <div className="p-3 text-sm text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-lg flex items-start gap-2 animate-in fade-in zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:zoom-out-95 duration-200">
-                <span className="text-base leading-none">✅</span>
+              <div className="flex items-start gap-2 rounded-xl border border-mint/20 bg-mint-soft p-3 text-sm text-mint-strong animate-in fade-in">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                 <span className="font-medium">{successMsg}</span>
               </div>
             )}
@@ -304,28 +312,31 @@ export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onO
               <input
                 type="checkbox"
                 id="privacy-handover"
-                className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                className="size-4 rounded border-input text-primary accent-[var(--primary)] cursor-pointer"
                 checked={agreed}
                 onChange={(e) => setAgreed(e.target.checked)}
               />
-              <label htmlFor="privacy-handover" className="text-xs text-gray-500 cursor-pointer selection:bg-transparent">
-                我已阅读并完全同意 <a href="/privacy" target="_blank" className="text-blue-600 hover:text-blue-800 hover:underline">《隐私条款》</a> 以及数据接管细则
+              <label htmlFor="privacy-handover" className="text-xs leading-relaxed text-muted-foreground cursor-pointer selection:bg-transparent">
+                我已阅读并完全同意 <a href="/privacy" target="_blank" className="font-semibold text-primary-strong hover:underline">《隐私条款》</a> 以及数据接管细则
               </label>
             </div>
 
-            <Button className="w-full bg-blue-600 hover:bg-blue-700 text-white disabled:cursor-not-allowed" onClick={handleLogin} disabled={loading || !emailPrefix || !code || !agreed}>
-              {loading ? '处理中...' : '登录并接管设备'}
+            <Button className="w-full" size="lg" onClick={handleLogin} disabled={loading || !emailPrefix || !code || !agreed}>
+              {loading ? '处理中…' : (<><Cloud className="size-4" aria-hidden="true" /> 登录并接管设备</>)}
             </Button>
           </div>
         ) : (
           <div className="space-y-4 pt-4">
-            <DialogDescription className="text-gray-800 leading-relaxed font-medium bg-red-50 p-4 rounded-lg flex items-start gap-2">
-              <span className="text-xl">⚠️</span> 登录将完全接管并锁定此设备，这意味着当前设备上**所有本地未登录时的操作数据都将被清空**且被该账号云端内容覆盖。强烈建议您先导出 JSON 备份。
+            <DialogDescription className="flex items-start gap-2 rounded-xl bg-sun-soft p-4 font-medium leading-relaxed text-sun-strong">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <span>登录将完全接管并锁定此设备，当前设备上<strong className="text-sun-strong">所有未登录时产生的本地数据都将被清空</strong>，并被该账号的云端内容覆盖。强烈建议先导出 JSON 备份。</span>
             </DialogDescription>
             <div className="flex flex-col gap-3 pt-2">
-              <Button variant="outline" onClick={handleManualExport} className="border-gray-300">第一步：手动导出本地 JSON 备份</Button>
-              <Button onClick={() => { setLoading(true); executeWipeAndLogin(); }} className="bg-red-600 text-white hover:bg-red-700 font-bold" disabled={loading}>
-                {loading ? '处理中...' : '我已经知晓，确认清空并登录'}
+              <Button variant="outline" onClick={handleManualExport} className="w-full">
+                <Lightbulb className="size-4" aria-hidden="true" /> 第一步：手动导出本地 JSON 备份
+              </Button>
+              <Button variant="destructive" onClick={() => { setLoading(true); executeWipeAndLogin(); }} disabled={loading}>
+                {loading ? '处理中…' : (<><ArrowRight className="size-4" aria-hidden="true" /> 我已经知晓，确认清空并登录</>)}
               </Button>
             </div>
           </div>

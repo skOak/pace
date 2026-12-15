@@ -1,20 +1,29 @@
+'use client';
+
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { ProgressRing } from '@/components/ui/progress-ring';
 import { Task, TaskStatus } from '@/lib/types';
 import { TaskService } from '@/services/task-service';
 import { TaskExecutionService } from '@/services/task-execution-service';
+import { ExecutionLogService } from '@/services/execution-log-service';
 import { LiveTimer } from '@/components/LiveTimer';
 import { MarkdownViewer } from '@/components/MarkdownViewer';
 import { VideoEmbed } from '@/components/VideoEmbed';
 import { TaskEditorSheet } from '@/components/TaskEditorSheet';
 import { RetroactiveTimeEditorDialog } from '@/components/RetroactiveTimeEditorDialog';
-import { PenLine, PlayCircle, PauseCircle, CheckCircle2, Flame, Maximize2, Target, Clock } from 'lucide-react';
+import {
+  PenLine, PlayCircle, PauseCircle, CheckCircle2, Target, Maximize2,
+  Star, ThumbsUp, Brain, BookOpen, RotateCcw, Sparkles, Timer, CheckCheck, Moon,
+} from 'lucide-react';
 import { formatDuration } from '@/lib/forecast-utils';
 import { GoalService } from '@/services/goal-service';
 import type { Goal } from '@/lib/types';
-import Link from 'next/link';
+import { cn } from '@/lib/utils';
 
 interface TaskDetailWorkbenchProps {
   task: Task | null;
@@ -30,38 +39,64 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
   const [retroEditorOpen, setRetroEditorOpen] = useState(false);
   const [comments, setComments] = useState('');
   const [goal, setGoal] = useState<Goal | null>(null);
-  
+  const [activeStart, setActiveStart] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
+
   useEffect(() => {
     if (task) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 同步外部任务数据到本地草稿
       setComments(task.comments || '');
     }
   }, [task]);
 
   useEffect(() => {
     if (task?.goal_id) {
-       GoalService.getById(task.goal_id).then(g => setGoal(g || null));
+      GoalService.getById(task.goal_id).then(g => setGoal(g || null));
     } else {
-       setGoal(null);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 清除上一个任务的目标
+      setGoal(null);
     }
   }, [task?.goal_id]);
+
+  useEffect(() => {
+    let mounted = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 切换任务时重置本地的实时计时基准
+    setActiveStart(null);
+    if (task?.id && task.status === TaskStatus.RUNNING) {
+      ExecutionLogService.getByTaskId(task.id).then(logs => {
+        if (!mounted) return;
+        const active = logs.find(l => !l.endTime);
+        if (active) {
+          setActiveStart(new Date(active.startTime).getTime());
+          setNow(Date.now());
+        }
+      });
+    }
+    return () => { mounted = false; };
+  }, [task?.id, task?.status]);
+
+  useEffect(() => {
+    if (task?.status !== TaskStatus.RUNNING) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [task?.status]);
 
   if (!task) return null;
 
   const handleStart = async () => {
     if (new Date().getHours() >= 22) {
-      alert("已经很晚啦，该休息了！明早再战吧！");
+      alert('已经很晚啦，该休息了！明早再战吧！');
       onDataChanged();
       return;
     }
     const allTasks = await TaskService.getByDate(new Date().toISOString().slice(0, 10));
     const running = allTasks.find(t => t.status === TaskStatus.RUNNING);
-    
-    // 如果有其他任务在跑，直接强制暂停（简化流程便于工作台流转，如果需要严格弹窗可在组件外控制）
+
     if (running && running.id !== task.id) {
-       await TaskExecutionService.pauseTask(running.id!);
-       await TaskExecutionService.startTask(task.id!);
+      await TaskExecutionService.pauseTask(running.id!);
+      await TaskExecutionService.startTask(task.id!);
     } else {
-       await TaskExecutionService.startTask(task.id!);
+      await TaskExecutionService.startTask(task.id!);
     }
     onDataChanged();
   };
@@ -73,10 +108,10 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
 
   const handleComplete = async () => {
     if (onRequestComplete && task) {
-       onRequestComplete(task);
+      onRequestComplete(task);
     } else {
-       await TaskExecutionService.completeTask(task.id!);
-       onDataChanged();
+      await TaskExecutionService.completeTask(task.id!);
+      onDataChanged();
     }
   };
 
@@ -87,216 +122,268 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
     onDataChanged();
   };
 
+  const liveElapsedMin = activeStart ? Math.max(0, (now - activeStart) / 60000) : 0;
+  const totalMinutes = task.act_time + liveElapsedMin;
+  const progress = task.est_time > 0 ? Math.min(100, (totalMinutes / task.est_time) * 100) : 0;
+  const isOvertime = task.est_time > 0 && totalMinutes > task.est_time;
+  const isRunning = task.status === TaskStatus.RUNNING;
+
+  const statusMeta: Record<string, { label: string; variant: 'primary' | 'mint' | 'sun' | 'neutral' | 'destructive' }> = {
+    [TaskStatus.RUNNING]: { label: '专注中', variant: 'primary' },
+    [TaskStatus.PAUSED]: { label: '已暂停', variant: 'sun' },
+    [TaskStatus.PENDING]: { label: '待开始', variant: 'neutral' },
+    [TaskStatus.COMPLETED]: { label: '已完成', variant: 'mint' },
+    [TaskStatus.EXPIRED]: { label: '已过期', variant: 'destructive' },
+    [TaskStatus.DRAFT]: { label: '草稿', variant: 'neutral' },
+  };
+  const meta = statusMeta[task.status] || statusMeta[TaskStatus.PENDING];
+
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
-        {/* 覆盖整个右侧大部分的沉浸底板 */}
-        <SheetContent className="!max-w-none !w-[95vw] sm:!w-[90vw] md:!w-[85vw] lg:!w-[80vw] xl:!w-[1200px] overflow-hidden p-0 rounded-l-3xl shadow-2xl transition-all duration-500 ease-out z-[90]">
-          {/* 取消默认表头以免占用空间 */}
-          <SheetHeader className="hidden"><SheetTitle>分析面板</SheetTitle></SheetHeader>
-          
-          <div className="flex flex-col md:flex-row h-full absolute inset-0 bg-white">
-            {/* ========================================================= */}
-            {/* 左侧 (Focus Zone) : 大时间与状态操作 */}
-            {/* ========================================================= */}
-            <div className="w-full md:w-[45%] lg:w-[40%] bg-gradient-to-b from-slate-50 to-slate-100 flex flex-col justify-center items-center p-6 md:p-8 xl:p-12 border-b md:border-b-0 md:border-r border-gray-200/60 shrink-0 relative overflow-y-auto">
-              {/* 返回/最小化装饰（非功能性保留位置） */}
-              <div className="absolute top-6 left-6 opacity-30 pointer-events-none md:hidden text-xs font-bold uppercase tracking-widest text-gray-500">
-                SWIPE DOWN ⬇
-              </div>
+        <SheetContent className="!max-w-none !w-[96vw] overflow-hidden p-0 sm:!w-[92vw] md:!w-[88vw] lg:!w-[84vw] xl:!w-[1180px]">
+          <SheetHeader className="sr-only">
+            <SheetTitle>任务工作台 · {task.title}</SheetTitle>
+          </SheetHeader>
 
-              <div className="text-center space-y-4 mb-10 w-full animate-in slide-in-from-bottom-4 duration-700">
-                <h1 className="text-3xl md:text-4xl font-extrabold text-slate-800 leading-tight tracking-tight break-words">{task.title}</h1>
-                <div className="flex justify-center flex-wrap gap-2 pt-2">
-                  {task.tags?.map(t => (
-                    <span key={t} className="px-3 py-1 bg-slate-200/70 text-slate-700 text-xs rounded-full font-bold shadow-sm">#{t}</span>
-                  ))}
-                  <span className="px-3 py-1 bg-blue-100/80 text-blue-700 text-xs rounded-full font-bold shadow-sm">
-                    {task.is_school_done ? '校内完成' : `预估 ${formatDuration(task.est_time)}`}
-                  </span>
+          <div className="absolute inset-0 flex h-full flex-col overflow-hidden bg-card md:flex-row">
+            {/* 左侧：专注区 */}
+            <div className="relative flex w-full shrink-0 flex-col items-center overflow-y-auto border-b border-border/70 bg-gradient-to-b from-primary-soft/70 via-card to-sky-soft/50 px-5 py-6 md:w-[45%] md:justify-center md:border-b-0 md:border-r lg:w-[42%] md:px-8 md:py-10">
+              <div className="pointer-events-none absolute -left-10 top-10 size-48 rounded-full bg-primary/10 blur-3xl" aria-hidden="true" />
+              <div className="pointer-events-none absolute -right-8 bottom-10 size-40 rounded-full bg-grape/10 blur-3xl" aria-hidden="true" />
+
+              <div className="relative flex w-full max-w-sm flex-col items-center text-center">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Badge variant={meta.variant} size="lg" className="rounded-full">
+                    {isRunning && <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />}
+                    {meta.label}
+                  </Badge>
+                  {task.is_school_done && <Badge variant="neutral" size="lg" className="rounded-full">校内完成</Badge>}
+                  {task.is_adjusted && <Badge variant="sky" size="lg" className="rounded-full">已修正</Badge>}
                 </div>
 
-                {/* 认知维度 */}
-                {(task.difficulty || task.confidence !== undefined) && (
-                  <div className="inline-flex items-center justify-center gap-6 mt-6 px-6 py-3 bg-white/60 backdrop-blur-md rounded-2xl shadow-sm border border-slate-200/50">
-                    {task.difficulty ? (
-                      <div className="flex items-center gap-1" title='难度星级'>
-                        {new Array(task.difficulty).fill('⭐').map((s, i) => <span key={i} className="text-xl drop-shadow-sm">{s}</span>)}
+                <h1 className="mt-4 font-display text-2xl font-extrabold leading-tight tracking-tight text-foreground text-balance md:text-3xl">
+                  {task.title}
+                </h1>
+
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                  {task.tags?.map(tag => (
+                    <Badge key={tag} variant="primary" className="rounded-full">#{tag}</Badge>
+                  ))}
+                  {task.difficulty ? (
+                    <span className="ml-1 flex items-center gap-0.5" aria-label={`难度 ${task.difficulty} 星`}>
+                      {[1, 2, 3].map(level => (
+                        <Star
+                          key={level}
+                          className={cn('size-3.5', level <= task.difficulty! ? 'fill-sun text-sun' : 'text-border')}
+                          aria-hidden="true"
+                        />
+                      ))}
+                    </span>
+                  ) : null}
+                  {task.confidence !== undefined && (
+                    <Badge variant={task.confidence ? 'mint' : 'sun'} className="rounded-full">
+                      {task.confidence ? <ThumbsUp className="size-3" aria-hidden="true" /> : <Brain className="size-3" aria-hidden="true" />}
+                      {task.confidence ? '成竹在胸' : '需要思考'}
+                    </Badge>
+                  )}
+                </div>
+
+                {!task.is_school_done && (
+                  <div className="relative mt-8 mb-8 flex items-center justify-center">
+                    <ProgressRing
+                      value={progress}
+                      size={244}
+                      strokeWidth={12}
+                      color={isOvertime ? 'var(--accent)' : isRunning ? 'var(--primary)' : 'var(--muted-foreground)'}
+                      glow={isRunning}
+                      label={`任务进度 ${Math.round(progress)}%`}
+                      className={isRunning ? 'animate-breathe rounded-full' : ''}
+                    >
+                      <div className="flex flex-col items-center">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                          {isRunning ? '专注中' : task.status === TaskStatus.PAUSED ? '已暂停' : '准备开始'}
+                        </span>
+                        <div className="mt-1 font-mono text-[2.6rem] font-bold leading-none tabular-nums text-foreground md:text-[3rem]">
+                          <LiveTimer
+                            taskId={task.id!}
+                            baseActTime={task.act_time}
+                            status={task.status}
+                            className="font-mono text-[2.6rem] font-bold leading-none tabular-nums text-foreground md:text-[3rem]"
+                          />
+                        </div>
+                        <span className="mt-1.5 text-xs font-semibold text-muted-foreground">
+                          预估 {formatDuration(task.est_time)}
+                        </span>
                       </div>
-                    ) : null}
-                    {(task.difficulty && task.confidence !== undefined) && <div className="w-[1px] h-6 bg-slate-300/50"></div>}
-                    {task.confidence !== undefined ? (
-                      <div className="text-3xl filter drop-shadow hover:scale-110 transition-transform cursor-help" title={task.confidence ? "成竹在胸" : "需要思考"}>
-                        {task.confidence ? '😎' : '🤔'}
-                      </div>
-                    ) : null}
+                    </ProgressRing>
+                    {isOvertime && (
+                      <span className="absolute -bottom-1 rounded-full bg-coral-soft px-3 py-1 text-[11px] font-bold text-accent-strong ring-1 ring-accent/20">
+                        已超出预估
+                      </span>
+                    )}
                   </div>
                 )}
-              </div>
 
-              {/* 巨大的计时器环 */}
-              {!task.is_school_done && (
-                <div className="mb-14 relative flex items-center justify-center animate-in zoom-in-95 duration-1000">
-                   <div className={`w-[240px] h-[240px] md:w-[280px] md:h-[280px] rounded-full flex flex-col items-center justify-center transition-all duration-1000
-                    ${task.status === TaskStatus.RUNNING 
-                      ? 'border-8 border-blue-500 bg-blue-50 shadow-[0_0_50px_rgba(59,130,246,0.25)] ring-4 ring-blue-500/20 ring-offset-4 ring-offset-blue-50' 
-                      : 'border-[6px] border-slate-200 bg-white shadow-xl hover:shadow-2xl'}`}>
-                      <div className="text-slate-400 text-xs md:text-sm font-bold tracking-[0.2em] uppercase mb-1 md:mb-2">{task.status === TaskStatus.RUNNING ? 'FOCUSING' : 'READY'}</div>
-                      <div className="text-[3.5rem] md:text-[4.5rem] font-mono tracking-tighter font-black text-slate-800 tabular-nums">
-                        <LiveTimer taskId={task.id!} baseActTime={task.act_time} status={task.status} />
+                <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
+                  {(task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING || task.status === TaskStatus.PAUSED) && (
+                    <>
+                      <Button
+                        size="lg"
+                        onClick={isRunning ? handlePause : handleStart}
+                        className={cn(
+                          'h-12 w-full rounded-2xl px-6 text-base sm:w-auto',
+                          isRunning
+                            ? 'bg-sun-soft text-sun-strong ring-1 ring-sun/30 hover:bg-sun/25'
+                            : 'bg-primary'
+                        )}
+                      >
+                        {isRunning ? (
+                          <><PauseCircle className="mr-2 size-5" aria-hidden="true" /> 暂停一下</>
+                        ) : (
+                          <><PlayCircle className="mr-2 size-5" aria-hidden="true" /> {task.act_time > 0 ? '继续专注' : '开始专注'}</>
+                        )}
+                      </Button>
+                      <Button
+                        size="lg"
+                        variant="success"
+                        onClick={handleComplete}
+                        className="h-12 w-full rounded-2xl px-6 text-base sm:w-auto"
+                      >
+                        <CheckCircle2 className="mr-2 size-5" aria-hidden="true" /> 完成
+                      </Button>
+                    </>
+                  )}
+                  {task.status === TaskStatus.COMPLETED && (
+                    <div className="w-full space-y-2">
+                      <div className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-mint-soft font-semibold text-mint-strong ring-1 ring-mint/20">
+                        <CheckCheck className="size-5" aria-hidden="true" />
+                        任务已完成，做得好！
                       </div>
-                      {task.status === TaskStatus.PAUSED && task.act_time > 0 && <div className="text-slate-400 font-medium text-sm mt-1 uppercase tracking-widest">PAUSED</div>}
-                   </div>
-                   
-                   {/* 点火火花装饰 */}
-                   {task.status === TaskStatus.RUNNING && (
-                      <div className="absolute top-8 right-8 text-2xl animate-bounce drop-shadow-[0_0_10px_rgba(255,165,0,0.8)] z-10">🔥</div>
-                   )}
+                      {onRequestReopen && (
+                        <Button variant="ghost" size="sm" onClick={() => onRequestReopen(task)} className="w-full text-muted-foreground">
+                          <RotateCcw className="size-3.5" aria-hidden="true" /> 重新开启任务
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {task.status === TaskStatus.EXPIRED && (
+                    <div className="flex w-full items-center justify-center gap-2 rounded-2xl bg-coral-soft px-4 py-3 text-sm font-semibold text-accent-strong ring-1 ring-accent/15">
+                      <Moon className="size-4" aria-hidden="true" /> 已经很晚啦，该休息了，明早再战。
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {/* 操作按钮区 */}
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 w-full px-4 animate-in slide-in-from-bottom-8 duration-700 delay-150">
-                {(task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING || task.status === TaskStatus.PAUSED) && (
-                  <>
-                    <Button 
-                      size="lg" 
-                      className={`h-16 shrink-0 w-full sm:w-auto px-10 rounded-2xl text-xl font-bold shadow-xl transition-all duration-300 hover:scale-105 
-                        ${task.status === TaskStatus.RUNNING 
-                          ? 'bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500' 
-                          : 'bg-gradient-to-br from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500'}`}
-                      onClick={task.status === TaskStatus.RUNNING ? handlePause : handleStart}
-                    >
-                      {task.status === TaskStatus.RUNNING ? <><PauseCircle className="mr-3 h-7 w-7"/> 暂停</> : <><PlayCircle className="mr-3 h-7 w-7" /> {task.act_time > 0 ? '继续专注' : '开始专注'}</>}
-                    </Button>
-                    <Button 
-                      size="lg"
-                      variant="outline"
-                      className="h-16 w-full sm:w-auto px-8 rounded-2xl text-lg font-bold border-2 border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-800 transition-all hover:scale-105 shadow-md flex-shrink-0"
-                      onClick={handleComplete}
-                    >
-                      <CheckCircle2 className="mr-2 h-6 w-6"/> 完成
-                    </Button>
-                  </>
-                )}
-                {task.status === TaskStatus.COMPLETED && (
-                   <div className="w-full">
-                     <div className="text-emerald-700 font-black flex items-center justify-center gap-3 text-2xl h-16 bg-gradient-to-r from-emerald-100 to-green-50 rounded-2xl border-2 border-green-200 shadow-sm w-full">
-                        <CheckCircle2 className="w-8 h-8" />
-                        恭喜！任务已归档
-                     </div>
-                     {onRequestReopen && (
-                       <Button variant="ghost" size="sm" onClick={() => onRequestReopen(task)} className="mt-2 w-full text-gray-500 hover:text-orange-600 font-medium tracking-wider">
-                         重新开启任务
-                       </Button>
-                     )}
-                   </div>
-                )}
-                {task.status === TaskStatus.EXPIRED && (
-                   <div className="w-full">
-                     <div className="text-red-500 font-black flex items-center justify-center gap-3 text-xl h-16 bg-gradient-to-r from-red-50 to-orange-50 rounded-2xl border-2 border-red-200 shadow-sm w-full">
-                        🕒 已经很晚啦，该休息了！明早再战吧！
-                     </div>
-                   </div>
+                {goal && (
+                  <div className="mt-6 w-full rounded-2xl bg-card/80 p-3 text-left ring-1 ring-border/70">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-grape-soft text-grape-strong">
+                          <Target className="size-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-grape-strong">所属长线目标</p>
+                          <p className="truncate text-sm font-semibold text-foreground">{goal.title}</p>
+                        </div>
+                      </div>
+                      <Link
+                        href={`/goals/${goal.id}`}
+                        onClick={() => onOpenChange(false)}
+                        className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-grape-strong hover:bg-grape-soft"
+                      >
+                        查看
+                      </Link>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
 
-            {/* ========================================================= */}
-            {/* 右侧 (Content Zone) : 富文本指引与复盘 */}
-            {/* ========================================================= */}
-            <div className="w-full md:w-[55%] lg:w-[60%] bg-white flex flex-col h-full overflow-hidden shrink-0">
-              <div className="flex-1 overflow-y-auto px-6 py-8 md:px-10 md:py-12 space-y-8 scroll-smooth relative">
-                 
-                 {/* 专属长线目标入口 */}
-                 {goal && (
-                   <div className="flex items-center justify-between p-4 rounded-2xl border bg-gradient-to-r from-blue-50 to-indigo-50/50 border-blue-100/50 shadow-sm mb-4 animate-in fade-in duration-500">
-                     <div className="flex items-center gap-3">
-                       <div className="w-10 h-10 rounded-full bg-blue-500 text-white flex items-center justify-center shadow-inner shrink-0">
-                         <Target className="w-5 h-5" />
-                       </div>
-                       <div className="flex flex-col">
-                         <span className="text-xs text-blue-600/80 font-bold uppercase tracking-wider mb-0.5">此片段属于长线目标</span>
-                         <span className="text-base font-bold text-gray-900 leading-tight">{goal.title}</span>
-                       </div>
-                     </div>
-                     <Link href={`/goals/${goal.id}`} onClick={() => onOpenChange(false)} className="px-4 py-2 text-sm font-bold bg-white text-blue-600 rounded-xl shadow-sm border border-blue-100 hover:bg-blue-50 transition-colors shrink-0">
-                       进入目标主页
-                     </Link>
-                   </div>
-                 )}
+            {/* 右侧：资料与复盘 */}
+            <div className="flex min-h-0 w-full flex-1 flex-col">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5 py-3 md:px-8">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <span className="flex size-7 items-center justify-center rounded-lg bg-primary-soft text-primary-strong">
+                    <BookOpen className="size-4" aria-hidden="true" />
+                  </span>
+                  任务资料
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => setRetroEditorOpen(true)} className="rounded-full">
+                    <Timer className="size-3.5" aria-hidden="true" />
+                    <span className="max-sm:sr-only">修正时间</span>
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)} className="rounded-full">
+                    <PenLine className="size-3.5" aria-hidden="true" />
+                    <span className="max-sm:sr-only">编辑</span>
+                  </Button>
+                </div>
+              </div>
 
-                 {/* 首屏视频提取区 */}
-                 <VideoEmbed text={task.description} />
-                 
-                 {/* Markdown 指引区 */}
-                 <div className="bg-slate-50 border border-slate-100 rounded-3xl p-6 md:p-8 shadow-sm">
-                    <div className="flex items-center justify-between mb-6 border-b border-slate-200 pb-4">
-                       <h3 className="text-sm md:text-base font-black text-slate-800 uppercase tracking-[0.1em] flex items-center gap-2">
-                         <Maximize2 className="w-4 h-4 text-slate-400" />
-                         指南与素材
-                       </h3>
-                       <div className="flex gap-2">
-                         <Button variant="ghost" size="sm" className="text-orange-600 hover:bg-orange-100 rounded-xl font-bold h-9 px-4 transition-colors" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRetroEditorOpen(true); }}>
-                           <Clock className="w-4 h-4 mr-1.5" />
-                           修正时间
-                         </Button>
-                         <Button variant="ghost" size="sm" className="text-blue-600 hover:bg-blue-100 rounded-xl font-bold h-9 px-4 transition-colors" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setEditorOpen(true); }}>
-                           <PenLine className="w-4 h-4 mr-1.5" />
-                           全状态编辑
-                         </Button>
-                       </div>
+              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 md:px-8 md:py-6">
+                <VideoEmbed text={task.description} />
+
+                <div className="rounded-[22px] bg-muted/40 p-4 ring-1 ring-border/60 md:p-5">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 font-display text-sm font-extrabold text-foreground">
+                      <Maximize2 className="size-4 text-primary" aria-hidden="true" />
+                      指南与素材
+                    </h3>
+                    <span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-semibold text-muted-foreground ring-1 ring-border/70">
+                      Markdown
+                    </span>
+                  </div>
+                  {task.description ? (
+                    <MarkdownViewer content={task.description} />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center py-10 text-center">
+                      <span className="flex size-12 items-center justify-center rounded-2xl bg-card text-muted-foreground/60 ring-1 ring-border/70">
+                        <PenLine className="size-5" aria-hidden="true" />
+                      </span>
+                      <p className="mt-3 text-sm font-medium text-muted-foreground">还没有任务指引</p>
+                      <Button variant="link" onClick={() => setEditorOpen(true)} className="mt-1 h-auto p-0 font-semibold">
+                        补充一段说明或视频链接
+                      </Button>
                     </div>
-                    {task.description ? (
-                      <MarkdownViewer content={task.description} />
-                    ) : (
-                      <div className="flex flex-col items-center justify-center py-16 text-slate-300">
-                        <PenLine className="w-12 h-12 mb-4 opacity-30" />
-                        <p className="font-medium text-slate-400">尚无任务指引信息</p>
-                        <Button variant="link" className="text-blue-500 font-bold p-0 h-auto mt-2" onClick={() => setEditorOpen(true)}>点击编辑添加</Button>
+                  )}
+                </div>
+
+                <div className="rounded-[22px] bg-sun-soft/40 p-4 ring-1 ring-sun/15 md:p-5">
+                  <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-extrabold text-foreground">
+                    <Sparkles className="size-4 text-sun-strong" aria-hidden="true" />
+                    复盘与收获
+                  </h3>
+                  <div className="relative">
+                    <Textarea
+                      placeholder="任务完成后，可以在这里写下经验教训、收获，或老师/家长的批语…"
+                      value={comments}
+                      onChange={(e) => setComments(e.target.value)}
+                      className="min-h-[150px] resize-y border-sun/20 bg-card/80 text-sm leading-relaxed focus-visible:ring-sun/25"
+                      onBlur={saveComments}
+                      aria-label="任务复盘与收获"
+                    />
+                    {comments !== (task.comments || '') && (
+                      <div className="mt-2 flex justify-end">
+                        <Button size="sm" variant="warning" onClick={saveComments}>
+                          保存修改
+                        </Button>
                       </div>
                     )}
-                 </div>
+                  </div>
+                </div>
 
-                 {/* 复盘区 */}
-                 <div className="pt-6 border-t-[3px] border-dashed border-slate-100">
-                    <h3 className="text-sm md:text-base font-black text-slate-800 mb-4 ml-1 uppercase tracking-[0.1em] flex items-center gap-2">
-                      📝 复盘与收获
-                    </h3>
-                    <div className="relative group">
-                      <Textarea 
-                         placeholder="任务完成后，可以在这里写下你的经验教训、收获或者是老师/家长的批语..." 
-                         value={comments}
-                         onChange={(e) => setComments(e.target.value)}
-                         className="min-h-[160px] bg-amber-50/40 border-amber-200 focus-visible:ring-amber-400/50 rounded-2xl resize-y text-slate-800 p-5 md:p-6 text-base leading-relaxed md:text-lg transition-all focus:bg-white"
-                         onBlur={saveComments}
-                      />
-                      <div className="absolute top-4 right-4 opacity-20 pointer-events-none group-focus-within:opacity-40 transition-opacity">
-                         <PenLine className="w-6 h-6 text-amber-600" />
-                      </div>
-                      
-                      {comments !== (task.comments || '') && (
-                        <div className="absolute bottom-4 right-4">
-                          <Button size="sm" onClick={saveComments} className="bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold">保存修改</Button>
-                        </div>
-                      )}
-                    </div>
-                 </div>
-
-                 {/* 底部安全内边距 */}
-                 <div className="h-20" />
+                <div className="h-16" />
               </div>
             </div>
           </div>
         </SheetContent>
       </Sheet>
 
-      {/* 弹出的属性编辑面板并调高其层级 */}
-      <TaskEditorSheet 
-        task={task} 
-        open={editorOpen} 
-        onOpenChange={setEditorOpen} 
-        onSaved={onDataChanged} 
+      <TaskEditorSheet
+        task={task}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        onSaved={onDataChanged}
       />
 
       <RetroactiveTimeEditorDialog

@@ -7,7 +7,7 @@ import { ExecutionLogService } from '@/services/execution-log-service';
 import { DailyAnchorService } from '@/services/daily-anchor-service';
 import { SettingsService } from '@/services/settings-service';
 import { calculateForecastTime, calculateDeviationRatio, formatTime, formatDuration } from '@/lib/forecast-utils';
-import { TaskStatus, type Task } from '@/lib/types';
+import { TaskStatus, type Task, type DailyAnchor } from '@/lib/types';
 import { DataService } from '@/services/data-service';
 import { HabitService } from '@/services/habit-service';
 import { ensureDbReady } from '@/lib/db';
@@ -18,14 +18,24 @@ import { TaskFeedbackDialog } from '@/components/TaskFeedbackDialog';
 import { TaskReopenDialog } from '@/components/TaskReopenDialog';
 import { LiveTimer } from '@/components/LiveTimer';
 import { TaskDetailWorkbench } from '@/components/TaskDetailWorkbench';
-import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { ProgressRing } from '@/components/ui/progress-ring';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { CheckCircle2, PlayCircle, Clock, PauseCircle, Target, Flame, Trash2 } from 'lucide-react';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { StatCard } from '@/components/app/stat-card';
+import { SectionHeading } from '@/components/app/section-heading';
+import { EmptyState } from '@/components/app/empty-state';
 import { WeeklyStrip } from '@/components/WeeklyStrip';
-
 import { GhostTimerDialog } from '@/components/GhostTimerDialog';
-import { type ExecutionLog } from '@/lib/types';
+
+import { cn } from '@/lib/utils';
+import {
+  CheckCircle2, PlayCircle, Clock, PauseCircle, Target, Flame, Trash2, Zap, Star,
+  MoreVertical, Sparkles, Moon, Sunrise, ListTodo, ArrowRight, ChevronDown,
+  CalendarDays, Eye, Wind, TimerReset,
+} from 'lucide-react';
 
 export default function TodayPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -42,27 +52,19 @@ export default function TodayPage() {
   const [profileName, setProfileName] = useState('');
   const [clearTodayOpen, setClearTodayOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  
+  const [showCompleted, setShowCompleted] = useState(true);
+
   const [feedbackTask, setFeedbackTask] = useState<Task | null>(null);
   const [reopenTask, setReopenTask] = useState<Task | null>(null);
-  const [logs, setLogs] = useState<ExecutionLog[]>([]);
   const [ghostTask, setGhostTask] = useState<Task | null>(null);
-
-  // 屏幕级移动端 Debug 日志
-  const [debugLogs, setDebugLogs] = useState<string[]>([]);
-  const addLog = useCallback((msg: string) => {
-    setDebugLogs(prev => [...prev, `${new Date().toLocaleTimeString()} - ${msg}`]);
-  }, []);
 
   useEffect(() => {
     const fetchProfile = async () => {
-      addLog("Start fetchProfile");
       try {
         const profile = await SettingsService.getProfile();
         if (profile?.name) setProfileName(profile.name);
-        addLog("End fetchProfile");
-      } catch(e: any) {
-        addLog(`fetchProfile error: ${e.message}`);
+      } catch {
+        // 忽略资料读取失败，问候语回退到中性文案
       }
     };
     fetchProfile();
@@ -70,29 +72,18 @@ export default function TodayPage() {
     return () => window.removeEventListener('pace_profile_updated', fetchProfile);
   }, []);
 
-
-
   const loadTasks = useCallback(async () => {
-    addLog("loadTasks starting...");
     try {
-      addLog("Awaiting ensureDbReady...");
       await ensureDbReady();
-      addLog("ensureDbReady done!");
 
-      const timeoutPromise = new Promise((_, reject) => 
+      const timeoutPromise = new Promise((_, reject) =>
         setTimeout(() => reject(new Error('数据读取操作超时，iOS 底层数据库事务可能遇阻。')), 5000)
       );
 
       const fetchData = async () => {
-        addLog("fetchData: expireOverdueTasks");
         await TaskService.expireOverdueTasks();
-        
-        addLog("fetchData: bootstrapSync");
         await HabitService.bootstrapSync();
-        
-        addLog("fetchData: getByDate");
 
-        // 1.5 如果时间超过 22:00 晚安期限，强制过期今天的未完成任务
         if (new Date().getHours() >= 22) {
           await TaskExecutionService.expireTodayUnfinishedTasks();
         }
@@ -100,18 +91,13 @@ export default function TodayPage() {
         const ghosts = await TaskExecutionService.suspendGhostTimers();
         const detectedGhost = ghosts.length > 0 ? ghosts[0] : null;
 
-        // 2. 获取今天的任务
         const today = new Date().toISOString().slice(0, 10);
         const allTasks = await TaskService.getByDate(today);
-        
-        // 3. 获取锚点
         const anchor = await DailyAnchorService.get(today);
 
-        // Fetch logs
         const taskIds = allTasks.map(t => t.id as number);
         const fetchedLogs = await ExecutionLogService.getByTaskIds(taskIds);
-        
-        // 4. 获取运行状态时间加成
+
         const runningTask = allTasks.find(t => t.status === TaskStatus.RUNNING);
         let activeStartTime: number | null = null;
         if (runningTask && runningTask.id) {
@@ -120,16 +106,21 @@ export default function TodayPage() {
             activeStartTime = new Date(activeLog.startTime).getTime();
           }
         }
-        
+
         return { allTasks, anchor, activeStartTime, fetchedLogs, detectedGhost };
       };
 
-      addLog("starting Promise.race for fetchData");
-      const { allTasks, anchor, activeStartTime, fetchedLogs, detectedGhost } = await Promise.race([fetchData(), timeoutPromise]) as any;
-      addLog("Promise.race completed!");
+      const { allTasks, anchor, activeStartTime, detectedGhost } = await Promise.race([
+        fetchData(),
+        timeoutPromise,
+      ]) as {
+        allTasks: Task[];
+        anchor: DailyAnchor | null;
+        activeStartTime: number | null;
+        detectedGhost: Task | null;
+      };
 
       setTasks(allTasks);
-      setLogs(fetchedLogs || []);
       if (detectedGhost && !ghostTask) {
         setGhostTask(detectedGhost);
       }
@@ -143,24 +134,19 @@ export default function TodayPage() {
         if (!prev) return null;
         return allTasks.find((t: Task) => t.id === prev.id) || null;
       });
-      setCurrentTime(new Date()); // 确保每次刷新数据时，基准时间立刻对齐当前，避免计算总用时时出现负差或延迟
-
-    } catch (error: any) {
-      addLog(`loadTasks catch block hit: ${error.message || error}`);
+      setCurrentTime(new Date());
+    } catch (error) {
       console.error('加载任务失败:', error);
       setDbError(true);
     } finally {
-      addLog("loadTasks finally block hit");
       setLoading(false);
     }
-  }, [addLog]);
+  }, [ghostTask]);
 
-  // 实时更新当前时间（1秒），以确保右侧“今日总用时”能实时跟进碎片时间的每一秒变化
   useEffect(() => {
     const timer = setInterval(() => {
       const now = new Date();
       setCurrentTime(now);
-      // 整点跨过 22:00 边界时触发处理过期（利用精确的时分秒落点避免高频重复执行，仅在 22:00:00 触发一次）
       if (now.getHours() === 22 && now.getMinutes() === 0 && now.getSeconds() === 0) {
         loadTasks();
       }
@@ -174,7 +160,7 @@ export default function TodayPage() {
 
   const handleStartTask = async (task: Task) => {
     if (new Date().getHours() >= 22) {
-      alert("已经很晚啦，该休息了！明早再战吧！");
+      alert('已经很晚啦，该休息了！明早再战吧！');
       await loadTasks();
       return;
     }
@@ -199,12 +185,11 @@ export default function TodayPage() {
     setRunningTaskForSwitch(null);
     setTransitionTaskName(task.title);
     setIsTransitioning(true);
-    
+
     setTimeout(async () => {
-      setSelectedTask(task); // 先触发大视图加载（注册当前要查看的任务ID）
+      setSelectedTask(task);
       await action();
-      await loadTasks(); // loadTasks 内部会获取最新数据，并自动将 selectedTask 刷新为执行中的最新状态
-      // 在完成获取数据和执行请求后再稍等片刻让淡出平滑
+      await loadTasks();
       setTimeout(() => setIsTransitioning(false), 500);
     }, 800);
   };
@@ -217,7 +202,7 @@ export default function TodayPage() {
 
   const handleCompleteTask = async (task: Task, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setFeedbackTask(task); // 打开评价弹窗
+    setFeedbackTask(task);
   };
 
   const handleConfirmFeedback = async (comments: string) => {
@@ -238,8 +223,6 @@ export default function TodayPage() {
       await TaskService.update(reopenTask.id, { comments: existingComments + newComment, status: TaskStatus.PENDING });
       loadTasks();
       setReopenTask(null);
-      
-      // 同步关闭选中的侧边栏（如果它正打开）
       setSelectedTask(null);
     }
   };
@@ -252,38 +235,44 @@ export default function TodayPage() {
     return <DbErrorScreen />;
   }
 
-  const debugView = (
-    <div className="fixed top-0 left-0 right-0 z-[9999] bg-black/80 text-green-400 text-[10px] font-mono p-2 max-h-40 overflow-y-auto pointer-events-none break-words">
-      {debugLogs.map((l, i) => <div key={i}>{l}</div>)}
-    </div>
-  );
-
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh]">
-        {/* {debugView} */}
-        <p className="text-gray-400 font-medium mt-4">加载今日节奏中...</p>
+      <div className="space-y-5 pb-24">
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-9 w-64" />
+            <Skeleton className="h-4 w-44" />
+          </div>
+          <Skeleton className="hidden h-16 w-52 sm:block" />
+        </div>
+        <Skeleton className="h-32 w-full rounded-[22px]" />
+        <Skeleton className="h-48 w-full rounded-[28px]" />
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-24 rounded-[20px]" />)}
+        </div>
+        <div className="space-y-2.5">
+          {[0, 1, 2].map(i => <Skeleton key={i} className="h-[76px] rounded-[20px]" />)}
+        </div>
       </div>
     );
   }
 
-  // 分组
   const runningTasks = tasks.filter((t) => t.status === TaskStatus.RUNNING);
   const pendingTasks = tasks.filter((t) => t.status === TaskStatus.PENDING || t.status === TaskStatus.PAUSED);
   const completedTasks = tasks.filter((t) => t.status === TaskStatus.COMPLETED);
 
   const expectedFinishTime = formatTime(calculateForecastTime(tasks, currentTime, activeRunningStartTime), currentTime);
 
-  // 这里的核心修复：将时间统一转换为“总秒数”再除以60还原为精确分钟数，这样能避免分别对 act_time 和 elapsed_ms 提前取整或丢失秒数，保证与 LiveTimer 绝对一致。
   const elapsedSeconds = activeRunningStartTime ? (currentTime.getTime() - activeRunningStartTime) / 1000 : 0;
   const displayTotalTime = (totalActTime * 60 + elapsedSeconds) / 60;
 
   const isAllCompleted = tasks.length > 0 && pendingTasks.length === 0 && runningTasks.length === 0;
   const displayEndAnchor = isAllCompleted ? endAnchor : null;
 
-  const hasManualStart = tasks.some(t => 
-    t.status === TaskStatus.RUNNING || 
-    t.status === TaskStatus.PAUSED || 
+  const hasManualStart = tasks.some(t =>
+    t.status === TaskStatus.RUNNING ||
+    t.status === TaskStatus.PAUSED ||
     (t.status === TaskStatus.COMPLETED && !t.is_school_done) ||
     (!t.is_school_done && t.act_time > 0)
   );
@@ -291,311 +280,620 @@ export default function TodayPage() {
   const isSparkEligible = startAnchorDate && startAnchorDate.getHours() >= 17 && startAnchorDate.getHours() < 18;
   const sparkTaskId = isSparkEligible ? (runningTasks.length > 0 ? runningTasks[0].id : (pendingTasks.length > 0 ? pendingTasks[0].id : null)) : null;
 
+  const runningTask = runningTasks[0] || null;
+  const nextTask = pendingTasks[0] || null;
+  const completedRatio = tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0;
+  const remainingCount = pendingTasks.length + runningTasks.length;
+
+  const runningEstSeconds = runningTask ? Math.max(1, runningTask.est_time * 60) : 1;
+  const runningActSeconds = runningTask ? runningTask.act_time * 60 + (activeRunningStartTime ? elapsedSeconds : 0) : 0;
+  const runningProgress = runningTask ? Math.min(100, (runningActSeconds / runningEstSeconds) * 100) : 0;
+  const isOvertime = runningTask ? runningActSeconds > runningEstSeconds : false;
+
+  const isLateNight = new Date().getHours() >= 22;
+
+  const hour = currentTime.getHours();
+  const greeting = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+  const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const dateLabel = `${currentTime.getMonth() + 1}月${currentTime.getDate()}日 · ${WEEKDAY_LABELS[currentTime.getDay()]}`;
+
+  const subtitle = isAllCompleted
+    ? '今天的节奏已经全部走完，给自己一点掌声。'
+    : runningTask
+      ? `保持呼吸，专注在「${runningTask.title}」。`
+      : remainingCount > 0
+        ? `还有 ${remainingCount} 件事在等你，先从最重要的那件开始。`
+        : '今天还没有安排任务，先写下一件想做的事。';
+
+  const openAddTask = () => {
+    document.dispatchEvent(new CustomEvent('pace:add-task'));
+  };
+
+  const renderDifficulty = (difficulty?: number) => {
+    if (!difficulty) return null;
+    return (
+      <span className="flex items-center gap-0.5" aria-label={`难度 ${difficulty} 星`}>
+        {[1, 2, 3].map(level => (
+          <Star
+            key={level}
+            className={cn('size-3.5', level <= difficulty ? 'fill-sun text-sun' : 'text-border')}
+            aria-hidden="true"
+          />
+        ))}
+      </span>
+    );
+  };
+
   return (
     <>
-      {/* {debugView} */}
-      <div className="space-y-8 animate-in mt-4 pb-24">
-      {/* 宏观周看板 */}
-      <WeeklyStrip />
+      <div className="mx-auto w-full max-w-[1040px] space-y-6 pb-28 md:space-y-7 md:pb-12">
+        {/* 问候区 */}
+        <header className="animate-rise flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-1 shadow-soft ring-1 ring-border/70">
+                <CalendarDays className="size-3.5 text-primary" aria-hidden="true" />
+                {dateLabel}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-sun-soft px-2.5 py-1 text-sun-strong">
+                <Flame className="size-3.5" aria-hidden="true" />
+                今日总用时 {formatDuration(displayTotalTime)}
+              </span>
+            </div>
+            <h1 className="mt-2.5 font-display text-[28px] font-extrabold tracking-tight text-foreground sm:text-[32px]">
+              {greeting}
+              {profileName ? <span className="text-gradient-primary">，{profileName}</span> : null}
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
+          </div>
 
-      {/* 顶部复盘与预测区 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-        <div className="md:col-span-2 flex flex-col justify-center">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight text-gray-900">今天</h1>
+          <div className="flex shrink-0 items-center gap-2">
             {tasks.length > 0 && !hasManualStart && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                className="text-red-600 border-red-200 bg-red-50 hover:bg-red-100 hover:text-red-700 hover:border-red-300 mt-1 md:mt-0 px-3 h-8 shadow-sm transition-colors font-medium"
+              <Button
+                variant="destructive-soft"
+                size="sm"
                 onClick={() => setClearTodayOpen(true)}
+                className="rounded-full"
               >
-                <Trash2 className="w-4 h-4 mr-1.5" />
-                清空今日重置
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                清空今日
               </Button>
             )}
-          </div>
-          <div className="mt-1 text-sm md:text-base">
-            {pendingTasks.length + runningTasks.length > 0 ? (
-              <p className="text-gray-500 flex items-center gap-2">
-                你还有 {pendingTasks.length + runningTasks.length} 个任务待完成
-                <span className="text-xs px-2 py-0.5 bg-blue-50 text-blue-600 rounded-full font-medium border border-blue-100">
-                  预计 {expectedFinishTime} 收尾
-                </span>
-              </p>
-            ) : tasks.length > 0 ? (
-              <p className="text-emerald-600 font-medium flex items-center gap-1.5 mt-1">
-                <CheckCircle2 className="w-5 h-5 text-emerald-500" /> ✨ 今日任务已全部完成！
-              </p>
-            ) : (
-              <p className="text-gray-500">
-                今天还没有添加任何任务，赶紧开始规划吧！
-              </p>
-            )}
-          </div>
-        </div>
-        
-        <div className="flex gap-3 md:justify-end items-center">
-          <div className="bg-orange-50/50 border border-orange-100 rounded-xl p-3 flex-1 md:flex-none">
-            <div className="flex items-center gap-1.5 text-orange-600 mb-1">
-              <Target className="w-3.5 h-3.5" />
-              <span className="text-xs font-semibold">起止区间</span>
-            </div>
-            <div className="text-lg font-bold text-orange-950 flex items-center gap-1">
-              <span>{startAnchor || '--:--'}</span>
-              <span className="text-sm font-normal text-orange-400 mx-0.5">~</span>
-              <span className={displayEndAnchor ? '' : 'text-orange-950/40 text-base'}>{displayEndAnchor || '--:--'}</span>
+            <div className="hidden items-center gap-2 sm:flex">
+              <div className="rounded-2xl bg-card px-3.5 py-2 text-right shadow-soft ring-1 ring-border/70">
+                <p className="flex items-center justify-end gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <Sunrise className="size-3 text-sun" aria-hidden="true" /> 起止
+                </p>
+                <p className="font-display text-sm font-extrabold text-foreground tabular-nums">
+                  {startAnchor || '--:--'}
+                  <span className="mx-1 text-muted-foreground/50">~</span>
+                  <span className={displayEndAnchor ? '' : 'text-muted-foreground/40'}>{displayEndAnchor || '--:--'}</span>
+                </p>
+              </div>
             </div>
           </div>
-          <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3 flex-1 md:flex-none">
-            <div className="flex items-center gap-1.5 text-emerald-600 mb-1">
-              <Flame className="w-3.5 h-3.5" />
-              <span className="text-xs font-semibold">今日总用时</span>
-            </div>
-            <div className="text-lg font-bold text-emerald-950">{formatDuration(displayTotalTime)}</div>
-          </div>
-        </div>
-      </div>
+        </header>
 
+        {/* 本周节奏 */}
+        <div className="animate-rise">
+          <WeeklyStrip />
+        </div>
 
-      {/* 正在运行的任务 */}
-      {runningTasks.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-sm font-semibold text-blue-600 uppercase tracking-wider flex items-center gap-2">
-            <PlayCircle className="w-4 h-4" /> 专注中
-          </h2>
-          {runningTasks.map((task) => {
-            const isSparkTask = task.id === sparkTaskId;
-            return (
-            <Card key={task.id} className={`border-blue-100 shadow-md cursor-pointer transition-transform hover:scale-[1.01] ${isSparkTask ? 'shadow-yellow-200/50 border-yellow-400 bg-gradient-to-r from-yellow-50 to-white' : 'shadow-blue-500/5 bg-gradient-to-r from-blue-50 to-white'}`} onClick={() => setSelectedTask(task)}>
-              <CardContent className="p-5 flex items-center justify-between">
-                <div>
-                  <h3 className="font-semibold text-blue-900 text-lg flex items-center gap-2">
-                    {task.title}
-                    {task.difficulty ? <span className="text-sm">{'⭐'.repeat(task.difficulty)}</span> : null}
-                    {isSparkTask && <span className="text-yellow-500 animate-pulse text-xl">⚡</span>}
-                  </h3>
-                  <div className="flex gap-2 mt-2">
-                    {task.tags.map(tag => (
-                      <span key={tag} className="text-xs px-2 py-1 bg-blue-100/50 text-blue-700 rounded-md">
+        {/* 专注 / 下一步 Hero */}
+        <div className="animate-rise">
+          {runningTask ? (
+            <section
+              aria-label="正在专注的任务"
+              className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-primary via-[#5b5bf0] to-grape p-5 text-white shadow-glow sm:p-7"
+            >
+              <div className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl" aria-hidden="true" />
+              <div className="pointer-events-none absolute -bottom-24 -left-10 size-56 rounded-full bg-sky/30 blur-3xl" aria-hidden="true" />
+
+              <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-bold ring-1 ring-white/20 backdrop-blur-sm">
+                      <span className="size-1.5 animate-pulse rounded-full bg-mint" aria-hidden="true" />
+                      专注中
+                    </span>
+                    {runningTask.id === sparkTaskId && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-sun px-2.5 py-1 text-[11px] font-bold text-sun-strong">
+                        <Zap className="size-3 fill-current" aria-hidden="true" /> 闪电启动
+                      </span>
+                    )}
+                    {isOvertime && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-bold ring-1 ring-white/20">
+                        <TimerReset className="size-3" aria-hidden="true" /> 已超出预估
+                      </span>
+                    )}
+                  </div>
+
+                  <h2 className="mt-3 font-display text-2xl font-extrabold leading-tight tracking-tight text-balance sm:text-[30px]">
+                    {runningTask.title}
+                  </h2>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs font-medium text-white/80">
+                    {runningTask.tags.map(tag => (
+                      <span key={tag} className="rounded-full bg-white/10 px-2 py-0.5 ring-1 ring-white/15">
                         #{tag}
                       </span>
                     ))}
+                    {renderDifficulty(runningTask.difficulty)}
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="size-3.5" aria-hidden="true" /> 预估 {formatDuration(runningTask.est_time)}
+                    </span>
                   </div>
-                </div>
-                <div className="flex flex-col items-end gap-3 text-right">
-                  <div className="flex items-center gap-1.5 text-blue-600 font-medium">
-                    <Clock className="w-4 h-4" />
-                    <span><LiveTimer taskId={task.id!} baseActTime={task.act_time} status={task.status} /> / 预估 {formatDuration(task.est_time)}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="h-8 border-blue-200 text-blue-700 hover:bg-blue-100"
-                      onClick={(e) => handlePauseTask(task, e)}
-                    >
-                      <PauseCircle className="w-4 h-4 mr-1" />
-                      暂停
-                    </Button>
-                    <Button 
-                      size="sm" 
-                      className="h-8 bg-blue-600 hover:bg-blue-700"
-                      onClick={(e) => handleCompleteTask(task, e)}
-                    >
-                      <CheckCircle2 className="w-4 h-4 mr-1" />
-                      完成
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-        </div>
-      )}
 
-      {/* 待执行的任务 */}
-      <div className="space-y-3">
-        <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-wider flex items-center gap-2">
-          <Clock className="w-4 h-4" /> 待办列表
-        </h2>
-        {pendingTasks.length === 0 ? (
-          <div className="py-8 text-center bg-white rounded-2xl border border-dashed border-gray-200">
-            <p className="text-gray-400">目前没有待办事项</p>
-          </div>
-        ) : new Date().getHours() >= 22 ? (
-          <div className="py-8 text-center bg-white rounded-2xl border border-dashed border-red-200 bg-red-50/50">
-            <p className="text-red-500 font-medium">🕒 已经很晚啦，当前不能继续专注任务。该休息了，晚安！</p>
-          </div>
-        ) : (
-          <div className="grid gap-3">
-            {pendingTasks.map((task) => {
-              const isSparkTask = task.id === sparkTaskId;
-              return (
-              <Card key={task.id} className={`group shadow-sm hover:shadow-md transition-all cursor-pointer hover:scale-[1.01] ${isSparkTask ? 'border-yellow-400 bg-yellow-50/10' : 'border-gray-100'}`} onClick={() => setSelectedTask(task)}>
-                <CardContent className="p-4 flex items-center justify-between">
-                  <div>
-                    <h3 className="font-medium text-gray-800 flex items-center gap-2">
-                      {task.title}
-                      {task.difficulty ? <span className="text-xs">{'⭐'.repeat(task.difficulty)}</span> : null}
-                      {isSparkTask && <span className="text-yellow-500 text-sm">⚡</span>}
-                    </h3>
-                    {task.tags.length > 0 && (
-                      <div className="flex gap-1.5 mt-1.5">
-                        {task.tags.map(tag => (
-                          <span key={tag} className="text-[10px] px-1.5 py-0.5 bg-gray-100 text-gray-500 rounded-sm">
-                            {tag}
-                          </span>
-                        ))}
+                  <div className="mt-5 flex flex-wrap items-center gap-2">
+                    <Button
+                      onClick={(e) => handlePauseTask(runningTask, e)}
+                      className="h-11 rounded-full bg-white px-5 text-primary-strong shadow-lg hover:bg-white/90"
+                    >
+                      <PauseCircle className="size-4" aria-hidden="true" /> 暂停
+                    </Button>
+                    <Button
+                      onClick={(e) => handleCompleteTask(runningTask, e)}
+                      className="h-11 rounded-full border border-white/25 bg-white/15 px-5 text-white hover:bg-white/25"
+                    >
+                      <CheckCircle2 className="size-4" aria-hidden="true" /> 完成
+                    </Button>
+                    <button
+                      onClick={() => setSelectedTask(runningTask)}
+                      className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-white/85 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <Eye className="size-4" aria-hidden="true" /> 查看详情
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center justify-center md:pr-2">
+                  <ProgressRing
+                    value={runningProgress}
+                    size={152}
+                    strokeWidth={10}
+                    color={isOvertime ? '#FFD1C9' : '#FFFFFF'}
+                    trackColor="rgba(255,255,255,0.22)"
+                    glow
+                    label={`当前任务进度 ${Math.round(runningProgress)}%`}
+                  >
+                    <div className="text-center text-white">
+                      <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/65">专注时长</div>
+                      <div className="mt-1 font-mono text-2xl font-bold tabular-nums">
+                        <LiveTimer
+                          taskId={runningTask.id!}
+                          baseActTime={runningTask.act_time}
+                          status={runningTask.status}
+                          className="font-mono text-2xl font-bold tabular-nums text-white"
+                        />
                       </div>
+                      <div className="mt-1 text-[10px] font-medium text-white/65">/ {formatDuration(runningTask.est_time)}</div>
+                    </div>
+                  </ProgressRing>
+                </div>
+              </div>
+            </section>
+          ) : isAllCompleted ? (
+            <section
+              aria-label="今日任务已全部完成"
+              className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-mint-soft via-card to-sky-soft p-6 ring-1 ring-mint/20 sm:p-8"
+            >
+              <div className="pointer-events-none absolute -right-10 -top-10 size-44 rounded-full bg-mint/20 blur-3xl" aria-hidden="true" />
+              <div className="relative flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-4">
+                  <span className="flex size-14 shrink-0 items-center justify-center rounded-3xl bg-mint text-white shadow-glow-mint">
+                    <CheckCircle2 className="size-7" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-xl font-extrabold tracking-tight text-foreground sm:text-2xl">
+                      今天的节奏，全部走完了！
+                    </h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      完成 {completedTasks.length} 项 · 专注 {formatDuration(displayTotalTime)}
+                      {displayEndAnchor ? ` · ${displayEndAnchor} 收尾` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge variant="mint" size="lg" className="rounded-full">
+                    <Sparkles className="size-3.5" aria-hidden="true" /> 100% 达成
+                  </Badge>
+                </div>
+              </div>
+            </section>
+          ) : nextTask ? (
+            <section
+              aria-label="下一个要开始的任务"
+              className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-primary-soft via-card to-sky-soft/80 p-5 ring-1 ring-primary/10 sm:p-7"
+            >
+              <div className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-primary/10 blur-3xl" aria-hidden="true" />
+              <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-primary-strong">
+                    <Sparkles className="size-3.5" aria-hidden="true" /> 接下来，专注这一件事
+                  </p>
+                  <h2 className="mt-2 font-display text-2xl font-extrabold leading-tight tracking-tight text-foreground text-balance sm:text-[28px]">
+                    {nextTask.title}
+                  </h2>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
+                    {nextTask.tags.map(tag => (
+                      <Badge key={tag} variant="neutral" className="rounded-full">#{tag}</Badge>
+                    ))}
+                    {renderDifficulty(nextTask.difficulty)}
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="size-3.5" aria-hidden="true" /> 预估 {formatDuration(nextTask.est_time)}
+                    </span>
+                    {nextTask.id === sparkTaskId && (
+                      <Badge variant="sun" className="rounded-full">
+                        <Zap className="size-3 fill-current" aria-hidden="true" /> 闪电时段
+                      </Badge>
                     )}
                   </div>
-                  <div className="flex flex-col items-end gap-2 text-right">
-                    <div className="flex items-center gap-1.5 text-sm text-gray-400 font-medium">
-                      {task.status === TaskStatus.PAUSED && <span><LiveTimer taskId={task.id!} baseActTime={task.act_time} status={task.status} className="font-mono tabular-nums text-gray-400 font-medium tracking-tight" /> / </span>}
-                      <span>预估 {formatDuration(task.est_time)}</span>
-                    </div>
-                    <div className="flex gap-2 transition-opacity">
-                      {task.act_time === 0 && (
-                        <Button 
-                          variant="ghost" 
-                          size="sm" 
-                          className="min-h-[44px] text-red-500 hover:text-red-700 hover:bg-red-50 px-4"
-                          onClick={(e) => { e.stopPropagation(); setTaskToDelete(task); }}
-                        >
-                          <Trash2 className="w-4 h-4 mr-1.5" />
-                          删除
-                        </Button>
-                      )}
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        className="min-h-[44px] text-blue-600 hover:text-blue-700 hover:bg-blue-50 px-4"
-                        onClick={(e) => { e.stopPropagation(); handleStartTask(task); }}
-                      >
-                        <PlayCircle className="w-4 h-4 mr-1.5" />
-                        {task.status === TaskStatus.PAUSED ? '继续' : '开始'}
-                      </Button>
-                      <Button 
-                        variant="ghost" 
-                        size="sm" 
-                        className="min-h-[44px] text-green-600 hover:text-green-700 hover:bg-green-50 px-4"
-                        onClick={(e) => { e.stopPropagation(); handleCompleteTask(task); }}
-                      >
-                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                        完成
-                      </Button>
-                    </div>
+                  <div className="mt-5 flex flex-wrap items-center gap-2">
+                    <Button onClick={() => handleStartTask(nextTask)} className="h-11 rounded-full px-5">
+                      <PlayCircle className="size-4" aria-hidden="true" />
+                      {nextTask.status === TaskStatus.PAUSED ? '继续专注' : '开始专注'}
+                    </Button>
+                    <Button variant="outline" onClick={() => setSelectedTask(nextTask)} className="h-11 rounded-full">
+                      <Eye className="size-4" aria-hidden="true" /> 看看详情
+                    </Button>
                   </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-          </div>
+                </div>
+
+                <div className="flex shrink-0 items-center justify-center">
+                  <ProgressRing
+                    value={completedRatio}
+                    size={132}
+                    strokeWidth={10}
+                    color="var(--primary)"
+                    label={`今日完成进度 ${completedRatio}%`}
+                  >
+                    <div className="text-center">
+                      <div className="font-display text-2xl font-extrabold text-primary-strong tabular-nums">
+                        {completedRatio}%
+                      </div>
+                      <div className="text-[10px] font-semibold text-muted-foreground">今日完成</div>
+                    </div>
+                  </ProgressRing>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <EmptyState
+              icon={Wind}
+              tone="primary"
+              title="今天想先做什么？"
+              description="把脑海里第一件事写下来，Pace 会陪你把它变成一段专注的时间。"
+              action={
+                <Button onClick={openAddTask}>
+                  <PlayCircle className="size-4" aria-hidden="true" /> 添加第一个任务
+                </Button>
+              }
+            />
+          )}
+        </div>
+
+        {/* 数据概览 */}
+        <div className="animate-rise grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard
+            icon={CheckCircle2}
+            tone="mint"
+            label="完成进度"
+            value={<>{completedTasks.length}<span className="text-sm font-semibold text-muted-foreground"> / {tasks.length}</span></>}
+            progress={completedRatio}
+          />
+          <StatCard
+            icon={Clock}
+            tone="primary"
+            label="专注时长"
+            value={formatDuration(displayTotalTime)}
+            hint={runningTask ? '含正在进行的实时累计' : '按实际执行时间累计'}
+          />
+          <StatCard
+            icon={Moon}
+            tone="sun"
+            label="预计收尾"
+            value={expectedFinishTime}
+            hint={startAnchor ? `今天 ${startAnchor} 起步` : '开始第一项后自动推算'}
+          />
+          <StatCard
+            icon={ListTodo}
+            tone="coral"
+            label="待完成"
+            value={<>{remainingCount}<span className="text-sm font-semibold text-muted-foreground"> 项</span></>}
+            hint={isLateNight ? '夜深啦，先休息吧' : remainingCount === 0 ? '节奏已清空' : '按计划逐项推进'}
+          />
+        </div>
+
+        {/* 待办 */}
+        <section className="animate-rise space-y-3">
+          <SectionHeading
+            title="待办队列"
+            count={pendingTasks.length}
+            toneClass="bg-coral"
+            description={isLateNight ? '已经进入晚安时间，明天再继续。' : '点击任务查看详情，或直接开始专注。'}
+          />
+
+          {pendingTasks.length === 0 ? (
+            <div className="rounded-[20px] border border-dashed border-border bg-card/60 p-6 text-center">
+              <p className="text-sm font-medium text-muted-foreground">
+                {tasks.length === 0 ? '还没有任务，点右下角的 + 开始安排今天。' : '待办已经清空，享受这份轻松。'}
+              </p>
+            </div>
+          ) : isLateNight ? (
+            <div className="flex items-center gap-3 rounded-[20px] bg-sun-soft p-4 ring-1 ring-sun/20">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-sun text-white">
+                <Moon className="size-5" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-sun-strong">已经 22:00 啦，该休息了</p>
+                <p className="mt-0.5 text-xs text-sun-strong/80">未完成的任务会在明早自动过期，不追债、不滚雪球。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {pendingTasks.map((task) => {
+                const isSparkTask = task.id === sparkTaskId;
+                return (
+                  <article
+                    key={task.id}
+                    onClick={() => setSelectedTask(task)}
+                    className={cn(
+                      'group relative flex cursor-pointer items-center gap-3 rounded-[20px] bg-card p-3 shadow-soft ring-1 ring-border/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift sm:p-4',
+                      isSparkTask && 'ring-sun/40'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'flex size-11 shrink-0 items-center justify-center rounded-2xl',
+                        task.status === TaskStatus.PAUSED ? 'bg-sun-soft text-sun-strong' : 'bg-primary-soft text-primary-strong'
+                      )}
+                    >
+                      {task.status === TaskStatus.PAUSED ? (
+                        <PauseCircle className="size-5" aria-hidden="true" />
+                      ) : (
+                        <PlayCircle className="size-5" aria-hidden="true" />
+                      )}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="min-w-0 truncate font-semibold text-foreground">{task.title}</h3>
+                        {isSparkTask && <Zap className="size-4 shrink-0 fill-sun text-sun" aria-label="闪电时段" />}
+                        {renderDifficulty(task.difficulty)}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-muted-foreground">
+                        {task.tags.slice(0, 3).map(tag => (
+                          <Badge key={tag} variant="neutral" size="sm" className="rounded-full">#{tag}</Badge>
+                        ))}
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="size-3.5" aria-hidden="true" />
+                          {task.status === TaskStatus.PAUSED ? (
+                            <>
+                              <LiveTimer
+                                taskId={task.id!}
+                                baseActTime={task.act_time}
+                                status={task.status}
+                                className="font-mono tabular-nums text-sun-strong"
+                              />
+                              <span>/ 预估 {formatDuration(task.est_time)}</span>
+                            </>
+                          ) : (
+                            <>预估 {formatDuration(task.est_time)}</>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={(e) => { e.stopPropagation(); handleStartTask(task); }}
+                        className="h-10 gap-1.5 rounded-full px-3.5 max-sm:w-11 max-sm:px-0"
+                        aria-label={task.status === TaskStatus.PAUSED ? `继续 ${task.title}` : `开始 ${task.title}`}
+                      >
+                        <PlayCircle className="size-4" aria-hidden="true" />
+                        <span className="max-sm:sr-only">{task.status === TaskStatus.PAUSED ? '继续' : '开始'}</span>
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={(e) => { e.stopPropagation(); handleCompleteTask(task); }}
+                        className="size-10 text-mint-strong hover:bg-mint-soft"
+                        aria-label={`完成 ${task.title}`}
+                        title="标记完成"
+                      >
+                        <CheckCircle2 className="size-[18px]" aria-hidden="true" />
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-10"
+                              aria-label={`更多操作：${task.title}`}
+                            />
+                          }
+                        >
+                          <MoreVertical className="size-4" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="bottom" align="end" sideOffset={6} className="w-44">
+                          <DropdownMenuItem onClick={() => setSelectedTask(task)}>
+                            <Eye className="size-4" aria-hidden="true" /> 查看详情
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => { handleStartTask(task); }}>
+                            <PlayCircle className="size-4" aria-hidden="true" /> {task.status === TaskStatus.PAUSED ? '继续专注' : '开始专注'}
+                          </DropdownMenuItem>
+                          {task.act_time === 0 && (
+                            <DropdownMenuItem variant="destructive" onClick={() => setTaskToDelete(task)}>
+                              <Trash2 className="size-4" aria-hidden="true" /> 删除任务
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 已完成 */}
+        {completedTasks.length > 0 && (
+          <section className="animate-rise space-y-3">
+            <div className="flex items-center justify-between">
+              <SectionHeading
+                title="已完成"
+                count={completedTasks.length}
+                toneClass="bg-mint"
+                className="flex-1"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowCompleted(v => !v)}
+                aria-expanded={showCompleted}
+                className="rounded-full text-muted-foreground"
+              >
+                {showCompleted ? '收起' : '展开'}
+                <ChevronDown className={cn('size-4 transition-transform', showCompleted && 'rotate-180')} aria-hidden="true" />
+              </Button>
+            </div>
+
+            {showCompleted && (
+              <div className="overflow-hidden rounded-[20px] bg-card shadow-soft ring-1 ring-border/70">
+                {completedTasks.map((task, index) => {
+                  const ratio = calculateDeviationRatio(task);
+                  const isNA = ratio === -1;
+                  const isGood = isNA ? true : ratio <= 1.0;
+                  const ratioPercent = isNA ? 0 : Math.round(ratio * 100);
+                  return (
+                    <div
+                      key={task.id}
+                      onClick={() => setSelectedTask(task)}
+                      className={cn(
+                        'group relative flex cursor-pointer items-center gap-3 px-4 py-3 transition-colors hover:bg-mint-soft/25',
+                        index > 0 && 'border-t border-border/60'
+                      )}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-mint-soft text-mint-strong">
+                        <CheckCircle2 className="size-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-muted-foreground line-through decoration-border">
+                          {task.title}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {task.is_school_done ? (
+                            <Badge variant="neutral" size="sm" className="rounded-full">校内完成</Badge>
+                          ) : (
+                            <Badge variant={isGood ? 'mint' : 'destructive'} size="sm" className="rounded-full">
+                              {ratioPercent}% 用时
+                            </Badge>
+                          )}
+                          {renderDifficulty(task.difficulty)}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                          {isNA ? formatDuration(task.act_time) : `${formatDuration(task.act_time)} / ${formatDuration(task.est_time)}`}
+                        </p>
+                        <div className="mt-1 h-1 w-20 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={cn('h-full rounded-full', isNA ? 'bg-muted-foreground/40' : isGood ? 'bg-mint' : 'bg-destructive')}
+                            style={{ width: `${isNA ? 100 : Math.min(ratioPercent, 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" aria-hidden="true" />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
       </div>
 
-      {/* 已完成的任务 */}
-      {completedTasks.length > 0 && (
-        <div className="space-y-3 pt-4 border-t border-gray-100">
-          <h2 className="text-sm font-semibold text-green-600 uppercase tracking-wider flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" /> 已完成
-          </h2>
-          <div className="grid gap-2">
-            {completedTasks.map((task) => {
-              const ratio = calculateDeviationRatio(task);
-              const isNA = ratio === -1;
-              const isGood = isNA ? true : ratio <= 1.0;
-              const ratioPercent = isNA ? 0 : Math.round(ratio * 100);
-              
-              return (
-                <div key={task.id} className="relative p-3 bg-gray-50/50 rounded-xl flex items-center justify-between opacity-80 overflow-hidden shadow-sm cursor-pointer hover:bg-gray-100/50 hover:opacity-100 transition-all" onClick={() => setSelectedTask(task)}>
-                  {!isNA && (
-                    <div 
-                      className={`absolute top-0 left-0 h-full opacity-10 ${isGood ? 'bg-green-500' : 'bg-red-500'}`} 
-                      style={{ width: `${Math.min(ratioPercent, 100)}%` }}
-                    />
-                  )}
-                  <div className="flex items-center gap-3 relative z-10">
-                    <span className="text-gray-500 line-through">{task.title}</span>
-                    {task.difficulty ? <span className="text-xs grayscale opacity-50">{'⭐'.repeat(task.difficulty)}</span> : null}
-                    {isNA ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-sm font-bold bg-gray-200 text-gray-500">
-                        校内完成
-                      </span>
-                    ) : (
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-bold ${isGood ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}`}>
-                        {ratioPercent}% 用时
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-xs text-gray-400 font-medium relative z-10">
-                    {isNA ? formatDuration(task.act_time) : `${formatDuration(task.act_time)} / ${formatDuration(task.est_time)}`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      </div>
-
-      {/* 添加任务 FAB 置于动画外层以防止固定定位元素在进入动画期间发生闪烁 */}
       <AddTaskDialog onTaskAdded={loadTasks} defaultStatus={TaskStatus.PENDING} />
 
-      {/* 确认切换对话框 */}
+      {/* 切换任务确认 */}
       <Dialog open={!!taskToSwitch} onOpenChange={(open) => !open && setTaskToSwitch(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>是否切换任务？</DialogTitle>
-            <DialogDescription>
-              任务 <strong>{runningTaskForSwitch?.title}</strong> 正在执行中。
-              是否先暂停它，并将其切换为 <strong>{taskToSwitch?.title}</strong>？
+            <DialogTitle className="flex items-center gap-2">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-sun-soft text-sun-strong">
+                <Target className="size-[18px]" aria-hidden="true" />
+              </span>
+              切换专注任务？
+            </DialogTitle>
+            <DialogDescription className="pt-1">
+              任务 <strong className="text-foreground">{runningTaskForSwitch?.title}</strong> 正在执行中。
+              先暂停它，再切换到 <strong className="text-foreground">{taskToSwitch?.title}</strong>？
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setTaskToSwitch(null)}>取消</Button>
-            <Button onClick={confirmSwitch}>暂停现有并开始新任务</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      
-      {/* 删除确认对话框 */}
-      <Dialog open={!!taskToDelete} onOpenChange={(open) => !open && setTaskToDelete(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>确定删除任务？</DialogTitle>
-            <DialogDescription>
-              任务 <strong>{taskToDelete?.title}</strong> 尚未执行。删除后不可恢复且不计入任何统计。确信不需要该任务了吗？
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setTaskToDelete(null)}>取消</Button>
-            <Button variant="destructive" className="bg-red-600 hover:bg-red-700 text-white" onClick={async () => {
-              if (taskToDelete?.id) {
-                await TaskService.delete(taskToDelete.id);
-                setTaskToDelete(null);
-                loadTasks();
-              }
-            }}>确认删除</Button>
+          <DialogFooter className="mt-3">
+            <Button variant="outline" onClick={() => setTaskToSwitch(null)}>继续当前专注</Button>
+            <Button onClick={confirmSwitch}>暂停并开始新任务</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* 沉浸动画转场遮罩 */}
+      {/* 删除确认 */}
+      <Dialog open={!!taskToDelete} onOpenChange={(open) => !open && setTaskToDelete(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-destructive-soft text-destructive">
+                <Trash2 className="size-[18px]" aria-hidden="true" />
+              </span>
+              删除这个任务？
+            </DialogTitle>
+            <DialogDescription className="pt-1">
+              任务 <strong className="text-foreground">{taskToDelete?.title}</strong> 尚未执行。删除后不可恢复，也不会计入统计。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-3">
+            <Button variant="outline" onClick={() => setTaskToDelete(null)}>取消</Button>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                if (taskToDelete?.id) {
+                  await TaskService.delete(taskToDelete.id);
+                  setTaskToDelete(null);
+                  loadTasks();
+                }
+              }}
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 沉浸转场 */}
       {isTransitioning && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-gray-900/95 backdrop-blur-sm animate-in fade-in duration-500">
-          <div className="text-center animate-in zoom-in-95 duration-500 delay-150">
-            <h2 className="text-2xl font-light text-white opacity-90 tracking-widest mb-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#101430]/95 backdrop-blur-md animate-in fade-in duration-500">
+          <div className="relative flex flex-col items-center text-center animate-in zoom-in-95 duration-500 delay-150">
+            <div className="relative mb-8 flex size-28 items-center justify-center">
+              <span className="absolute inset-0 rounded-full border border-white/20 animate-ring-pulse" aria-hidden="true" />
+              <span className="absolute inset-3 rounded-full border border-white/10 animate-breathe" aria-hidden="true" />
+              <Wind className="size-9 text-white/85" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-2xl font-bold tracking-[0.12em] text-white/95">
               深呼吸{profileName ? `，${profileName}` : ''}
             </h2>
-            <p className="text-gray-300">准备进入 <span className="text-blue-400 font-medium px-1">{transitionTaskName}</span> 的时间</p>
+            <p className="mt-3 text-sm text-white/65">
+              准备进入
+              <span className="mx-1.5 font-semibold text-sky">{transitionTaskName}</span>
+              的时间
+            </p>
           </div>
         </div>
       )}
-      {/* 统一确认弹窗 */}
+
       <ConfirmDialog
         open={clearTodayOpen}
         onOpenChange={setClearTodayOpen}
@@ -610,16 +908,17 @@ export default function TodayPage() {
           await loadTasks();
         }}
       />
-      <TaskDetailWorkbench 
-        task={selectedTask} 
-        open={!!selectedTask} 
+
+      <TaskDetailWorkbench
+        task={selectedTask}
+        open={!!selectedTask}
         onOpenChange={(open) => {
           if (!open) {
             setSelectedTask(null);
             loadTasks();
           }
-        }} 
-        onDataChanged={loadTasks} 
+        }}
+        onDataChanged={loadTasks}
         onRequestReopen={(t) => {
           setReopenTask(t);
           setSelectedTask(null);
@@ -629,7 +928,7 @@ export default function TodayPage() {
           setSelectedTask(null);
         }}
       />
-      
+
       <TaskFeedbackDialog
         task={feedbackTask}
         open={!!feedbackTask}
@@ -647,8 +946,8 @@ export default function TodayPage() {
         open={!!ghostTask}
         onOpenChange={(open) => !open && setGhostTask(null)}
         onSaved={() => {
-           setGhostTask(null);
-           loadTasks();
+          setGhostTask(null);
+          loadTasks();
         }}
       />
     </>

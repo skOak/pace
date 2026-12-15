@@ -6,7 +6,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ImagePlus, Send, X, AlertCircle, Clock, CheckCircle2 } from 'lucide-react';
+import { ImagePlus, Send, X, AlertCircle, Clock, CheckCircle2, MessageSquarePlus } from 'lucide-react';
+
+interface FeedbackRecord {
+  id: string | number;
+  content: string;
+  status: string;
+  images?: string[];
+  reply?: string;
+  created_at: string;
+}
 
 export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenChange: (o: boolean) => void }) {
   const [content, setContent] = useState('');
@@ -17,7 +26,7 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
   const [successMsg, setSuccessMsg] = useState('');
   const [isQuotaExceeded, setIsQuotaExceeded] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<FeedbackRecord[]>([]);
   const [activeTab, setActiveTab] = useState('new');
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
   
@@ -153,9 +162,9 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
           onOpenChange(false);
         }, 1500);
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error(e);
-      setErrorMsg(e.message || '网络请求异常，请稍后重试');
+      setErrorMsg(e instanceof Error ? e.message : '网络请求异常，请稍后重试');
     } finally {
       setLoading(false);
     }
@@ -165,7 +174,12 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-xl">意见与问题反馈</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-primary-soft text-primary-strong">
+              <MessageSquarePlus className="size-[18px]" aria-hidden="true" />
+            </span>
+            意见与问题反馈
+          </DialogTitle>
         </DialogHeader>
         
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
@@ -176,8 +190,8 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
             
             <TabsContent value="new" className="space-y-4 outline-none">
               {isQuotaExceeded && (
-                <div className="bg-orange-50 border border-orange-200 text-orange-800 rounded-lg p-3 text-sm flex gap-2 items-start">
-                  <AlertCircle className="w-5 h-5 shrink-0 text-orange-500" />
+                <div className="flex items-start gap-2 rounded-xl border border-sun/20 bg-sun-soft p-3 text-sm text-sun-strong">
+                  <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
                   <span>{errorMsg}</span>
                 </div>
               )}
@@ -185,7 +199,7 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
               <div className="space-y-1">
                 <Textarea 
                   placeholder="请输入您遇到的问题或功能建议，超管会在看到后第一时间处理..."
-                  className="min-h-[150px] resize-none focus-visible:ring-blue-500"
+                  className="min-h-[150px] resize-none"
                   value={content}
                   onChange={e => setContent(e.target.value)}
                   disabled={loading || !!successMsg || isQuotaExceeded}
@@ -196,11 +210,11 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
                 <div className="flex flex-col gap-3">
                   <div className="flex gap-2 items-center flex-wrap">
                     {previewUrls.map((img, idx) => (
-                      <div key={idx} className="relative w-20 h-20 group rounded-lg overflow-hidden border border-gray-200">
+                      <div key={idx} className="relative size-20 overflow-hidden rounded-xl border border-border">
                         <img src={img} alt="upload preview" className="w-full h-full object-cover" />
                         <button 
                           onClick={() => removeImage(idx)}
-                          className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-0"
+                          className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-0"
                           disabled={loading || !!successMsg}
                         >
                           <X className="w-3 h-3" />
@@ -212,7 +226,7 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
                       <button 
                         onClick={() => fileInputRef.current?.click()}
                         disabled={loading || !!successMsg || isQuotaExceeded}
-                        className="w-20 h-20 rounded-lg border-2 border-dashed border-gray-300 flex flex-col items-center justify-center text-gray-500 hover:bg-gray-50 hover:border-blue-400 hover:text-blue-500 transition-all disabled:pointer-events-none disabled:opacity-50"
+                        className="flex size-20 flex-col items-center justify-center rounded-xl border-2 border-dashed border-border text-muted-foreground transition-all hover:border-primary/30 hover:bg-primary-soft/40 hover:text-primary-strong disabled:pointer-events-none disabled:opacity-50"
                       >
                         <ImagePlus className="w-6 h-6 mb-1" />
                         <span className="text-[10px]">添加截图</span>
@@ -227,19 +241,19 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
                       onChange={handleImagePick}
                     />
                   </div>
-                  <p className="text-xs text-gray-400">最多可上传 3 张截图证明，单张限制 2MB 以内。</p>
+                  <p className="text-xs text-muted-foreground">最多可上传 3 张截图，单张限制 2MB 以内。</p>
                 </div>
               </div>
 
-              {!isQuotaExceeded && errorMsg && <p className="text-sm text-red-500">{errorMsg}</p>}
-              {successMsg && <p className="text-sm text-green-600">{successMsg}</p>}
+              {!isQuotaExceeded && errorMsg && <p className="text-sm font-medium text-destructive">{errorMsg}</p>}
+              {successMsg && <p className="flex items-center gap-1.5 text-sm font-medium text-mint-strong"><CheckCircle2 className="size-4" aria-hidden="true" />{successMsg}</p>}
 
               <div className="pt-2 flex justify-end gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
                 <Button 
                   onClick={handleSubmit} 
                   disabled={loading || !content.trim() || !!successMsg || isQuotaExceeded}
-                  className="bg-blue-600 hover:bg-blue-700 gap-2 min-w-[120px]"
+                  className="gap-2 min-w-[120px]"
                 >
                   <Send className="w-4 h-4" /> 
                   {loading && uploadProgress < 80 ? `上传中 ${uploadProgress}%` : 
@@ -250,22 +264,22 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
 
             <TabsContent value="history" className="outline-none h-[350px] overflow-y-auto pr-2 space-y-4">
               {history.length === 0 ? (
-                 <div className="flex flex-col items-center justify-center h-full text-gray-400 gap-2 mt-12">
+                 <div className="mt-12 flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
                    <AlertCircle className="w-8 h-8 opacity-20" />
-                   <p className="text-sm">暂无历史提交的工单</p>
+                   <p className="text-sm font-medium">暂无历史提交的工单</p>
                  </div>
               ) : (
-                history.map((fb: any) => (
-                  <div key={fb.id} className="bg-gray-50 rounded-xl p-4 border border-gray-100 flex flex-col gap-3 text-left">
+                history.map((fb) => (
+                  <div key={fb.id} className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-muted/40 p-4 text-left">
                     <div className="flex justify-between items-start gap-2">
-                      <div className="text-sm text-gray-700 whitespace-pre-wrap">{fb.content}</div>
+                      <div className="whitespace-pre-wrap text-sm text-foreground">{fb.content}</div>
                       <div className="shrink-0">
                         {fb.status === 'OPEN' ? (
-                          <span className="inline-flex items-center gap-1 text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-sun/25 bg-sun-soft px-2 py-0.5 text-xs font-semibold text-sun-strong">
                             <Clock className="w-3 h-3" /> 待处理
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-mint/20 bg-mint-soft px-2 py-0.5 text-xs font-semibold text-mint-strong">
                             <CheckCircle2 className="w-3 h-3" /> 已解决
                           </span>
                         )}
@@ -278,20 +292,20 @@ export function FeedbackDialog({ open, onOpenChange }: { open: boolean, onOpenCh
                              key={i} 
                              src={img} 
                              alt="附件" 
-                             className="h-16 w-16 object-cover rounded border border-gray-200 cursor-pointer hover:border-blue-400 hover:ring-2 hover:ring-blue-100 transition-all" 
+                             className="size-16 cursor-pointer rounded-xl border border-border object-cover transition-all hover:border-primary/40 hover:ring-2 hover:ring-primary/10"
                              onClick={() => setZoomedImage(img)}
                            />
                         ))}
                       </div>
                     )}
-                    <span className="text-[10px] text-gray-400">
+                    <span className="text-[10px] text-muted-foreground">
                       {new Date(fb.created_at).toLocaleString()}
                     </span>
                     {fb.reply && (
-                      <div className="mt-2 text-sm bg-blue-50 border border-blue-100 rounded-lg p-3 relative">
-                        <div className="absolute -top-1.5 left-4 w-3 h-3 bg-blue-50 transform rotate-45 border-t border-l border-blue-100"></div>
-                        <span className="font-semibold text-blue-800 text-xs mb-1 block">官方回复</span>
-                        <div className="text-blue-900 whitespace-pre-wrap">{fb.reply}</div>
+                      <div className="relative mt-2 rounded-xl border border-primary/15 bg-primary-soft p-3 text-sm">
+                        <div className="absolute -top-1.5 left-4 size-3 rotate-45 border-l border-t border-primary/15 bg-primary-soft"></div>
+                        <span className="mb-1 block text-xs font-bold text-primary-strong">官方回复</span>
+                        <div className="whitespace-pre-wrap text-foreground">{fb.reply}</div>
                       </div>
                     )}
                   </div>

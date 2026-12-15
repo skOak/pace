@@ -1,7 +1,8 @@
-'use client'; 
+'use client';
 
 import { useEffect } from 'react';
 import Link from 'next/link';
+import { AlertTriangle, Home, RefreshCcw } from 'lucide-react';
 
 export default function Error({
   error,
@@ -11,34 +12,33 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
-    // Optionally log the error to an error reporting service
     console.error('Unhandled Pace Error:', error);
   }, [error]);
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4">
-      <div className="text-center space-y-6 max-w-md bg-white p-8 rounded-2xl shadow-sm border border-gray-100">
-        <div className="mx-auto w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mb-6">
-          <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+    <div className="flex min-h-[70vh] flex-col items-center justify-center px-4 text-center animate-rise">
+      <div className="flex flex-col items-center rounded-[26px] bg-card p-8 shadow-soft ring-1 ring-border/70 sm:max-w-md">
+        <div className="flex size-16 items-center justify-center rounded-3xl bg-destructive-soft text-destructive ring-1 ring-destructive/15">
+          <AlertTriangle className="size-7" aria-hidden="true" />
         </div>
-        <h2 className="text-xl font-semibold text-gray-800">抱歉，系统出现了一些异常</h2>
-        <p className="text-gray-500 text-sm">
-          我们已经记录了此问题并在加紧处理。
+        <h2 className="mt-5 font-display text-xl font-extrabold text-foreground">这段节奏卡了一下</h2>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          系统遇到了一些异常，我们已经记录下来。你可以刷新重试，或先回到今天。
         </p>
-        <div className="pt-2 flex flex-col gap-3">
+        <div className="mt-6 flex w-full flex-col gap-2.5">
           <button
             onClick={() => reset()}
-            className="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-glow transition-colors hover:bg-primary-strong"
           >
-            尝试刷新
+            <RefreshCcw className="size-4" aria-hidden="true" />
+            刷新重试
           </button>
-          <Link 
-            href="/" 
-            className="inline-flex w-full items-center justify-center rounded-lg border border-gray-200 bg-white px-6 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+          <Link
+            href="/"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-border bg-card px-6 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
           >
-            返回首页
+            <Home className="size-4" aria-hidden="true" />
+            回到今天
           </Link>
         </div>
       </div>
