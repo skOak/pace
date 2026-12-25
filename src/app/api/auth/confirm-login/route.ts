@@ -3,6 +3,7 @@ import { verifyToken } from '@/lib/auth'
 import { cookies } from 'next/headers'
 
 export async function POST(req: Request) {
+  if (process.env.PACE_DEPLOYMENT === 'home') return NextResponse.json({error:'请从家庭入口登录'},{status:404})
   try {
     const { token } = await req.json()
     if (!token) return NextResponse.json({ error: 'Token missing' }, { status: 400 })

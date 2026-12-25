@@ -4,7 +4,12 @@ import { cookies } from 'next/headers'
 export async function POST() {
   try {
     const cookieStore = await cookies()
+    if (process.env.PACE_DEPLOYMENT === 'home') {
+      const { revokeSession } = await import('@/lib/home-auth')
+      await revokeSession(cookieStore.get('auth_token')?.value)
+    }
     cookieStore.set({
+      secure: process.env.PACE_DEPLOYMENT === 'home' && process.env.PACE_HOME_ORIGIN?.startsWith('https://'),
       name: 'auth_token',
       value: '',
       httpOnly: true,

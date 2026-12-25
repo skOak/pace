@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma'
 import { signToken } from '@/lib/auth'
 
 export async function POST(req: Request) {
+  if (process.env.PACE_DEPLOYMENT === 'home') return NextResponse.json({error:'请从家庭入口登录'},{status:404})
   try {
     const { email, code, nickname, avatar, checkOnly } = await req.json()
 

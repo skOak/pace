@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma'
 
 
 export async function POST(req: Request) {
+  if (process.env.PACE_DEPLOYMENT === 'home') return NextResponse.json({error:'请从家庭入口登录'},{status:404})
   try {
     const { email, turnstileToken } = await req.json()
 

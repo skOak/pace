@@ -28,7 +28,7 @@ export async function GET() {
     return NextResponse.json({
       user: {
         uid: user.uid,
-        email: user.email,
+        email: payload.username || user.email,
         nickname: user.nickname,
         avatar: user.avatar,
         role: user.role,
@@ -53,6 +53,8 @@ export async function PATCH(req: Request) {
     if (!payload?.uid) return NextResponse.json({ error: '无效会话' }, { status: 401 })
 
     const body = await req.json()
+    if (process.env.PACE_DEPLOYMENT === 'home' && body.account !== payload.uid)
+      return NextResponse.json({error:'请刷新登录状态'},{status:409})
     const { nickname, avatar } = body
 
     const user = await prisma.user.update({
@@ -63,7 +65,7 @@ export async function PATCH(req: Request) {
       }
     })
 
-    return NextResponse.json({ success: true, user })
+    return NextResponse.json({ success: true, user: payload.username ? {...user,email:payload.username}:user })
   } catch (error) {
     console.error('Profile update error:', error)
     return NextResponse.json({ error: '内部服务器错误' }, { status: 500 })
