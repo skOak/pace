@@ -57,6 +57,7 @@ export function HabitEditorDialog({ open, onOpenChange, habit, onSave }: HabitEd
         setEstTime(habit.estimated_duration.toString());
         setTags(habit.tags.join(', '));
 
+        if (habit.frequency_type === 'Flexible') return;
         setFrequencyType(habit.frequency_type);
         if (habit.frequency_type === 'Weekly') {
           setWeeklyRule([...habit.frequency_rule]);

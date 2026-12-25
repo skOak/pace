@@ -25,8 +25,8 @@ export class PaceDB extends Dexie {
   goal_comments!: EntityTable<GoalComment, 'id'>;
   sync_queue!: EntityTable<SyncQueueItem, 'id'>;
 
-  constructor() {
-    super('PaceDB');
+  constructor(name = 'PaceDB') {
+    super(name);
     
     // 监听升级被阻塞（多标签页问题）
     this.on('blocked', () => {
@@ -81,7 +81,18 @@ export class PaceDB extends Dexie {
 }
 
 /** 全局数据库单例 */
-export const db = new PaceDB();
+export let db = new PaceDB();
+
+// Called before the first home component mounts. Login and logout reload the
+// document, so live queries and pending writes never move between accounts.
+export let managedChild: string | undefined;
+export function openAccountDatabase(uid: string, childId?: string) {
+  managedChild=childId;
+  const name = 'PaceHome-' + uid + (childId ? '-child-'+childId : '');
+  if (db.name === name) return;
+  db.close();
+  db = new PaceDB(name);
+}
 
 /** 
  * 强制确保数据库准备就绪，带有 iOS Safari WebKit 死锁检测 
@@ -114,7 +125,7 @@ export async function ensureDbReady(): Promise<void> {
 export async function hardResetDatabase(): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
-      const req = window.indexedDB.deleteDatabase('PaceDB');
+      const req = window.indexedDB.deleteDatabase(db.name);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(new Error("彻底删除数据库失败"));
       req.onblocked = () => console.warn("Delete blocked by other tabs");

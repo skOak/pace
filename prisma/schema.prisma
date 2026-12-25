@@ -27,16 +27,33 @@ model User {
   habitTemplates HabitTemplate[]
   goals          Goal[]
   feedbacks      Feedback[]
+  homeAccount    HomeAccount?
+  deskLink       FamilyLink?  @relation("DeskChild")
+  parentLinks    FamilyLink[] @relation("DeskParent")
 
   @@map("users")
 }
 
+// Private deployments only. A unique nullable flag serializes first-parent setup.
+model HomeAccount {
+  userId   String  @id
+  user     User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  username String  @unique
+  passwordHash String
+  founder Boolean? @unique
+  lastBatch String?
+  version Int @default(1)
+  revision Int @default(0)
+  @@map("home_accounts")
+}
+
 model Task {
+  study                      Json?
   id                         Int      @id @default(autoincrement())
   local_id                   Int
   title                      String
   est_time                   Int
-  act_time                   Int
+  act_time                   Float
   status                     String
   tags                       String[]
   is_school_done             Boolean
@@ -62,6 +79,20 @@ model Task {
 
   @@unique([userId, local_id])
   @@map("tasks")
+}
+
+model FamilyLink {
+  childId     String    @id
+  child       User      @relation("DeskChild", fields: [childId], references: [uid], onDelete: Cascade)
+  parentId    String?
+  parent      User?     @relation("DeskParent", fields: [parentId], references: [uid], onDelete: Cascade)
+  invite      String?   @unique
+  expires     DateTime?
+  revision    Int       @default(0)
+  board       Json
+
+  @@index([parentId])
+  @@map("family_links")
 }
 
 model ExecutionLog {
@@ -97,6 +128,7 @@ model HabitTemplate {
   title              String
   estimated_duration Int
   tags               String[]
+  schedule           Json?
   frequency_type     String
   frequency_rule     Int[]
   end_type           String?

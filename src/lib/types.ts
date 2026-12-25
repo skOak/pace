@@ -17,6 +17,8 @@ export enum TaskStatus {
   COMPLETED = 'COMPLETED',
   /** 已过期：到达截止日期仍未完成 */
   EXPIRED = 'EXPIRED',
+  /** 退回弹性计划，保留计时片段，不占用今日清单 */
+  DEFERRED = 'DEFERRED',
 }
 
 /** 增量同步队列项 (Sprint 14) */
@@ -40,10 +42,55 @@ export const VALID_STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   [TaskStatus.PAUSED]: [TaskStatus.RUNNING, TaskStatus.COMPLETED, TaskStatus.EXPIRED],
   [TaskStatus.COMPLETED]: [TaskStatus.PENDING, TaskStatus.RUNNING],
   [TaskStatus.EXPIRED]: [],
+  [TaskStatus.DEFERRED]: [],
 };
+
+export type TimerKind = 'pomodoro' | 'countdown' | 'elapsed';
+export type DeskRequest = { id: string; kind: 'help' | 'sign' | 'check' };
+export type FlexSchedule = {
+  cycle: 'once' | 'week' | 'fortnight' | 'month';
+  start: string;
+  end?: string;
+  target: number;
+  dailyLimit: number;
+  sign?: boolean;
+  goalId?: string;
+  archivedOn?: string;
+};
+export type TaskActionKind = 'later' | 'reopen' | 'repeat';
+export interface TaskActionRecord {
+  kind: TaskActionKind;
+  at: string;
+  by: 'child' | 'parent';
+  from: string;
+  to?: string;
+  source: number;
+  originalEstimate?: number;
+  reason?: string;
+  signed?: boolean;
+  rewarded?: boolean;
+}
+export interface StudyDetails {
+  actions?: TaskActionRecord[];
+  rewarded?: boolean;
+  extraOf?: number;
+  continuation?: { previousId: number; priorMinutes: number; originalEstimate: number };
+
+  period?: { from: string; to: string; target: number; priorMinutes?: number; previousId?: number };
+  deliveryId?: string;
+  migratedFrom?: string;
+  pomodoros?: number;
+  createdBy?: 'parent'|'child';
+  sign?: boolean;
+  order?: number;
+  mode?: TimerKind;
+  request?: DeskRequest;
+  signed?: boolean;
+}
 
 /** 任务主表接口 */
 export interface Task {
+  study?: StudyDetails;
   /** 自增主键 */
   id?: number;
   /** 任务标题 */
@@ -90,6 +137,7 @@ export interface Task {
 
 /** 创建任务时的输入参数（省略自动生成的字段） */
 export interface CreateTaskInput {
+  study?: StudyDetails;
   title: string;
   est_time?: number;
   act_time?: number;
@@ -144,8 +192,9 @@ export interface HabitTemplate {
   estimated_duration: number;
   /** 标签 */
   tags: string[];
-  /** 频率类型：Weekly 或 Monthly */
-  frequency_type: 'Weekly' | 'Monthly';
+  /** Fixed habits use frequency_rule. Flexible plans are scheduled only on demand. */
+  frequency_type: 'Weekly' | 'Monthly' | 'Flexible';
+  schedule?: FlexSchedule;
   /** 触发规则，如 [1, 3, 5] 代表周一三五 */
   frequency_rule: number[];
   /** 结束重复类型：无、按日期、按次数 (Sprint 10 后续补充) */
