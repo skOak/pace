@@ -1,3 +1,4 @@
+import { localDay } from '@/lib/day';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '@/lib/db';
 import { TaskService } from '@/services/task-service';
@@ -44,7 +45,7 @@ describe('TaskExecutionService', () => {
     expect(logs[0].endTime).toBeUndefined();
 
     // 验证生成了 daily anchor
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     const anchor = await DailyAnchorService.get(today);
     expect(anchor?.start_anchor).toBeDefined();
   });
@@ -99,7 +100,7 @@ describe('TaskExecutionService', () => {
     expect(task?.status).toBe(TaskStatus.COMPLETED);
 
     // 验证每日末次锚点记录
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     const anchor = await DailyAnchorService.get(today);
     expect(anchor?.end_anchor).toBeDefined();
   });

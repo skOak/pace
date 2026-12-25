@@ -1,3 +1,4 @@
+import { localDay } from '@/lib/day';
 import { TaskService } from './task-service';
 import { ExecutionLogService } from './execution-log-service';
 import { DailyAnchorService } from './daily-anchor-service';
@@ -41,7 +42,7 @@ export class TaskExecutionService {
     }
 
     // 更新任务日期为今天的运行起步锚点
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     await DailyAnchorService.setStartAnchor(today);
 
     // 开始执行记录
@@ -53,7 +54,7 @@ export class TaskExecutionService {
    * 暂停一个任务
    * 结束当前的时间记录片段，并计算累加时间到 act_time
    */
-  static async pauseTask(taskId: number): Promise<void> {
+  static async pauseTask(taskId: number, at?: Date): Promise<void> {
     const task = await TaskService.getById(taskId);
     if (!task || task.status !== TaskStatus.RUNNING) {
       return; // 只有在运行中的才能暂停
@@ -64,7 +65,7 @@ export class TaskExecutionService {
     const activeLog = logs.find(log => !log.endTime);
     
     if (activeLog && activeLog.id) {
-      await ExecutionLogService.endLog(activeLog.id);
+      await ExecutionLogService.endLog(activeLog.id, at);
     }
 
     // 重新计算该任务的实际耗时
@@ -77,7 +78,7 @@ export class TaskExecutionService {
    * 完成任务
    * 将强制暂停当前执行片段并更新为已完成状态
    */
-  static async completeTask(taskId: number): Promise<void> {
+  static async completeTask(taskId: number, at = new Date()): Promise<void> {
     const task = await TaskService.getById(taskId);
     if (!task) throw new Error(`任务不存在: id=${taskId}`);
 
@@ -86,14 +87,14 @@ export class TaskExecutionService {
       const logs = await ExecutionLogService.getByTaskId(taskId);
       const activeLog = logs.find(log => !log.endTime);
       if (activeLog && activeLog.id) {
-        await ExecutionLogService.endLog(activeLog.id);
+        await ExecutionLogService.endLog(activeLog.id, at);
       }
       const totalTime = await ExecutionLogService.calculateTotalTime(taskId);
       await TaskService.update(taskId, { act_time: totalTime });
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    await DailyAnchorService.setEndAnchor(today);
+    const today = localDay(at);
+    await DailyAnchorService.setEndAnchor(today, at);
     
     await TaskService.updateStatus(taskId, TaskStatus.COMPLETED);
   }
@@ -102,7 +103,7 @@ export class TaskExecutionService {
    * 过期今日未完成的任务（用于 22:00 强制打烊）
    */
   static async expireTodayUnfinishedTasks(): Promise<number> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     const states = [TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.PAUSED];
     let count = 0;
     
@@ -112,6 +113,11 @@ export class TaskExecutionService {
       
       for (const t of todayTasks) {
         if (t.id) {
+          if (t.study?.period) {
+            await TaskService.releasePlan(t.id,'night');
+            count++;
+            continue;
+          }
           if (t.status === TaskStatus.RUNNING) {
              await this.pauseTask(t.id);
           }
@@ -161,7 +167,7 @@ export class TaskExecutionService {
     const task = await TaskService.getById(taskId);
     if (!task) throw new Error(`任务不存在: id=${taskId}`);
 
-    const dateStr = start.toISOString().slice(0, 10);
+    const dateStr = localDay(start);
     const conflictTask = await this.checkTimeConflict(taskId, start, end, dateStr);
     if (conflictTask) {
       throw new Error(`该时间段你正在执行 [${conflictTask.title}]，请先调整该任务。`);
@@ -193,7 +199,7 @@ export class TaskExecutionService {
    * 创建补录任务
    */
   static async createRetroactiveTask(title: string, start: Date, end: Date): Promise<number> {
-    const dateStr = start.toISOString().slice(0, 10);
+    const dateStr = localDay(start);
     const conflictTask = await this.checkTimeConflict(undefined, start, end, dateStr);
     if (conflictTask) {
       throw new Error(`该时间段你正在执行 [${conflictTask.title}]，请先调整该任务。`);
@@ -239,6 +245,8 @@ export class TaskExecutionService {
 
     for (const task of runningTasks) {
       if (!task.id) continue;
+      // The flexible day closer caps overnight logs at the timer or bedtime.
+      if (task.study?.period && task.date < localDay()) continue;
       const logs = await ExecutionLogService.getByTaskId(task.id);
       const activeLog = logs.find(log => !log.endTime);
 

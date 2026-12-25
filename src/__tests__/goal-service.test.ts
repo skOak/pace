@@ -30,6 +30,19 @@ describe('GoalService', () => {
     expect(goal?.difficulty).toBe(2);
   });
 
+  it('can create goals and comments on an HTTP LAN origin without randomUUID', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      const id = await GoalService.create({ title: '阅读' });
+      const comment = await GoalService.addComment(id, 'child', '今天读了两页');
+      expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      expect(comment).not.toBe(id);
+      expect((await GoalService.getComments(id))[0].id).toBe(comment);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('should calc progress based on completed session tasks', async () => {
     const goalId = await GoalService.create({
       title: 'Progress Goal',

@@ -1,4 +1,9 @@
-import { db } from '@/lib/db';
+import { CLOCK_KEY, RETURNED_CLOCK_KEY, openTask } from '@/lib/study-clock';
+import { ExecutionLogService } from './execution-log-service';
+import { localId } from '@/lib/local-id';
+import { localDay } from '@/lib/day';
+import { periodAt } from '@/lib/flex';
+import { db, managedChild } from '@/lib/db';
 import {
   TaskStatus,
   VALID_STATUS_TRANSITIONS,
@@ -6,6 +11,8 @@ import {
   type CreateTaskInput,
   type UpdateTaskInput,
 } from '@/lib/types';
+
+let lastPlanTime = 0;
 
 /**
  * TaskService — 任务增删改查与状态流转
@@ -19,10 +26,14 @@ export class TaskService {
    * 默认状态为 DRAFT，默认日期为今天
    */
   static async create(input: CreateTaskInput): Promise<number> {
-    const now = new Date().toISOString();
-    const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    // Preserve the order of rows pasted together, even with random parent IDs.
+    if (managedChild) lastPlanTime = Math.max(Date.now(), lastPlanTime + 1);
+    const now = new Date(managedChild ? lastPlanTime : Date.now()).toISOString();
+    const home = db.name.startsWith('PaceHome-');
+    const today = localDay(); // YYYY-MM-DD
 
     const task: Task = {
+      study: home ? { ...input.study, createdBy: managedChild ? 'parent' : 'child' } : input.study,
       title: input.title,
       est_time: input.est_time ?? 0,
       act_time: input.act_time ?? 0,
@@ -40,10 +51,22 @@ export class TaskService {
       template_id: input.template_id,
       goal_id: input.goal_id,
       is_session: input.is_session,
-      is_adjusted: input.is_adjusted,
+      is_adjusted: input.is_adjusted ?? (home ? false : undefined),
       adjustment_reason: input.adjustment_reason,
     };
 
+    if (task.is_school_done && task.study?.sign) {
+      task.status = TaskStatus.PENDING;
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+        b.toString(16).padStart(2, '0'),
+      ).join('');
+      task.study = { ...task.study, request: { id, kind: 'sign' } };
+    }
+    if (managedChild) {
+      // Reserve negative keys for independent parent edits. The child's
+      // IndexedDB auto-increment sequence remains positive and unchanged.
+      task.id = -1 - (crypto.getRandomValues(new Uint32Array(1))[0] % 2147483647);
+    }
     const id = await db.tasks.add(task);
     return id as number;
   }
@@ -55,7 +78,23 @@ export class TaskService {
 
   /** 获取指定日期的所有任务 */
   static async getByDate(date: string): Promise<Task[]> {
-    return db.tasks.where('date').equals(date).toArray();
+    return db.tasks
+      .where('date')
+      .equals(date)
+      .filter((t) => t.status !== TaskStatus.DEFERRED)
+      .toArray();
+  }
+
+  /** Show past effort even after moving an unfinished task out of the day. */
+  static async dayPlan(day: string) {
+    const all = await db.tasks.where('date').equals(day).toArray();
+    const tasks = all.filter((t) => openTask(t) || t.status === TaskStatus.COMPLETED);
+    const previousMinutes = all
+      .filter(
+        (t) => !t.is_school_done && (t.status === TaskStatus.DEFERRED || (t.study?.period && t.status === TaskStatus.EXPIRED)),
+      )
+      .reduce((sum, t) => sum + t.act_time, 0);
+    return { tasks, previousMinutes };
   }
 
   /** 按状态筛选任务 */
@@ -116,15 +155,80 @@ export class TaskService {
     const allowedTargets = VALID_STATUS_TRANSITIONS[task.status];
     if (!allowedTargets.includes(newStatus)) {
       throw new Error(
-        `非法状态转换: ${task.status} → ${newStatus}。` +
-        `允许的目标状态: [${allowedTargets.join(', ')}]`
+        `非法状态转换: ${task.status} → ${newStatus}。` + `允许的目标状态: [${allowedTargets.join(', ')}]`,
       );
     }
 
     await db.tasks.update(id, {
       status: newStatus,
+      ...(newStatus === TaskStatus.COMPLETED && task.study
+        ? {
+            study: {
+              ...task.study,
+              request:
+                task.study.sign && !task.study.signed
+                  ? task.study.request?.kind === 'sign'
+                    ? task.study.request
+                    : { kind: 'sign' as const, id: localId() }
+                  : undefined,
+            },
+          }
+        : {}),
       updated_at: new Date().toISOString(),
     });
+  }
+
+  // Closing a day only releases its booking while the period is still open.
+  // Keep the day's time segments on their actual date for daily statistics.
+  static async releasePlan(id: number, reason: 'manual' | 'night' | 'overdue' = 'manual') {
+    return db.transaction(
+      'rw',
+      [db.tasks, db.habit_templates, db.execution_logs, db.settings, db.sync_queue],
+      async () => {
+        const task = await db.tasks.get(id);
+        const period = task?.study?.period;
+        if (!task || !period || !openTask(task)) return;
+        const today = localDay();
+        if (reason === 'overdue' && task.date >= today) return;
+        if (reason === 'night' && task.date !== today) return;
+        if (managedChild) throw Error('请由孩子在书桌上放回');
+        const clock = (await db.settings.get(CLOCK_KEY))?.value;
+        let act_time = task.act_time;
+        if (task.status === TaskStatus.RUNNING) {
+          if (reason === 'manual') throw Error('请先暂停计时，再放回');
+          const log = (await ExecutionLogService.getByTaskId(id)).find((l) => !l.endTime);
+          if (log?.id) {
+            const cutoff = Math.min(
+              Date.now(),
+              new Date(task.date + 'T22:00:00').getTime(),
+              clock?.taskId === id ? (clock.deadline ?? Infinity) : Infinity,
+            );
+            await ExecutionLogService.endLog(log.id, new Date(Math.max(Date.parse(log.startTime), cutoff)));
+            act_time = await ExecutionLogService.calculateTotalTime(id);
+          }
+        }
+        if (clock?.taskId === id) {
+          if (reason === 'manual' && !clock.deadline && !clock.logStart && clock.phase === 'work') {
+            const stored = (await db.settings.get(RETURNED_CLOCK_KEY))?.value;
+            const clocks = stored?.day === today ? stored.clocks : {};
+            await db.settings.put({
+              key: RETURNED_CLOCK_KEY,
+              value: { day: today, clocks: { ...clocks, [id]: clock } },
+            });
+          }
+          await db.settings.delete(CLOCK_KEY);
+        }
+        // The family may have changed the end date while the child was working.
+        const rule = task.template_id && (await db.habit_templates.get(task.template_id))?.schedule;
+        const deadline = (rule && periodAt(rule, task.date)?.to) || period.to;
+        const expired = deadline < today || (reason === 'night' && deadline === today);
+        await this.update(id, {
+          act_time,
+          status: expired ? TaskStatus.EXPIRED : TaskStatus.DEFERRED,
+          study: { ...task.study, order: undefined, request: undefined },
+        });
+      },
+    );
   }
 
   /**
@@ -132,7 +236,7 @@ export class TaskService {
    * 扫描所有非 COMPLETED 且非 EXPIRED 的旧任务，强制将其变更为 EXPIRED
    */
   static async expireOverdueTasks(): Promise<number> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     const overdueTasks = await db.tasks
       .where('status')
       .anyOf([TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.PAUSED])
@@ -144,11 +248,13 @@ export class TaskService {
     const now = new Date().toISOString();
     await Promise.all(
       overdueTasks.map((task) =>
-        db.tasks.update(task.id!, {
-          status: TaskStatus.EXPIRED,
-          updated_at: now,
-        })
-      )
+        task.study?.period
+          ? this.releasePlan(task.id!, 'overdue')
+          : db.tasks.update(task.id!, {
+              status: TaskStatus.EXPIRED,
+              updated_at: now,
+            }),
+      ),
     );
 
     return overdueTasks.length;

@@ -110,7 +110,7 @@ export class DataService {
   static async clearTodayData(dateStr: string): Promise<void> {
     await db.transaction('rw', db.tasks, db.execution_logs, db.daily_anchors, async () => {
       // 获取当天的任务
-      const todayTasks = await db.tasks.where('date').equals(dateStr).toArray();
+      const todayTasks = await db.tasks.where('date').equals(dateStr).filter(t => t.status !== 'DEFERRED').toArray();
       const taskIds = todayTasks.map(t => t.id).filter(id => id !== undefined) as number[];
       
       if (taskIds.length > 0) {

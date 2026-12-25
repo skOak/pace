@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { localId } from '@/lib/local-id';
 import { type Goal, type GoalComment, GoalStatus, TaskStatus } from '@/lib/types';
 
 /**
@@ -8,7 +9,7 @@ export class GoalService {
   /** 创建长线目标 */
   static async create(input: Partial<Goal>): Promise<string> {
     const now = new Date().toISOString();
-    const id = crypto.randomUUID();
+    const id = localId();
     
     const goal: Goal = {
       id,
@@ -99,7 +100,7 @@ export class GoalService {
 
   /** 添加评论 */
   static async addComment(goalId: string, user_role: string, content: string): Promise<string> {
-    const id = crypto.randomUUID();
+    const id = localId();
     const comment: GoalComment = {
       id,
       goal_id: goalId,

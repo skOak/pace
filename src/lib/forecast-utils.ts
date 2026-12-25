@@ -6,7 +6,7 @@ import { Task, TaskStatus } from './types';
  * @returns 剩余时间（分钟），最小为 0
  */
 export function calculateRemainingTime(task: Task): number {
-  if (task.status === TaskStatus.COMPLETED || task.status === TaskStatus.EXPIRED || task.status === TaskStatus.DRAFT) {
+  if (task.status === TaskStatus.DEFERRED || task.status === TaskStatus.COMPLETED || task.status === TaskStatus.EXPIRED || task.status === TaskStatus.DRAFT) {
     return 0;
   }
   

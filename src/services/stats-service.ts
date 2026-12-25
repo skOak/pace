@@ -1,3 +1,5 @@
+import { completedInRange } from '@/lib/flex';
+import { localDay } from '@/lib/day';
 import { db } from '@/lib/db';
 import { Task, TaskStatus, DailyAnchor } from '@/lib/types';
 
@@ -36,17 +38,17 @@ export class StatsService {
     const tasks = await this.getTasksInRange(startDate, endDate);
     
     const tasksByDate: Record<string, Task[]> = {};
-    tasks.forEach(t => {
+    tasks.filter(t => t.status !== TaskStatus.DEFERRED && t.status !== TaskStatus.DRAFT).forEach(t => {
       if (!tasksByDate[t.date]) tasksByDate[t.date] = [];
       tasksByDate[t.date].push(t);
     });
 
     const result: DayStat[] = [];
-    const current = new Date(startDate);
-    const end = new Date(endDate);
+    const current = new Date(startDate+"T00:00:00");
+    const end = new Date(endDate+"T00:00:00");
     
     while (current <= end) {
-      const dateStr = current.toISOString().slice(0, 10);
+      const dateStr = localDay(current);
       const dayTasks = tasksByDate[dateStr] || [];
       
       if (dayTasks.length === 0) {
@@ -87,6 +89,7 @@ export class StatsService {
   /** 计算标签统计 (聚类与时长分布) */
   static async getTagStats(startDate: string, endDate: string): Promise<TagStat[]> {
     const tasks = await this.getTasksInRange(startDate, endDate);
+    const completed = new Map(completedInRange(tasks).map(t => [t.id, t]));
     const tagMap: Record<string, { totalEst: number, totalAct: number, totalTime: number }> = {};
 
     tasks.forEach(t => {
@@ -95,8 +98,9 @@ export class StatsService {
         tagMap[tag].totalTime += t.act_time;
         
         if (t.status === TaskStatus.COMPLETED && !t.is_school_done && t.est_time > 0) {
-          tagMap[tag].totalEst += t.est_time;
-          tagMap[tag].totalAct += t.act_time;
+          const total=completed.get(t.id)??t;
+          tagMap[tag].totalEst += total.est_time;
+          tagMap[tag].totalAct += total.act_time;
         }
       });
     });

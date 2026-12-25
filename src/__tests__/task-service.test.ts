@@ -1,3 +1,4 @@
+import { localDay } from '@/lib/day';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '@/lib/db';
 import { TaskService } from '@/services/task-service';
@@ -32,7 +33,7 @@ describe('TaskService', () => {
       expect(task!.act_time).toBe(0);
       expect(task!.tags).toEqual([]);
       expect(task!.is_school_done).toBe(false);
-      expect(task!.date).toBe(new Date().toISOString().slice(0, 10));
+      expect(task!.date).toBe(localDay());
     });
 
     it('应支持自定义字段', async () => {
@@ -215,7 +216,7 @@ describe('TaskService', () => {
       const id1 = await TaskService.create({ title: '昨日待办', date: '2026-03-25', status: TaskStatus.PENDING });
       const id2 = await TaskService.create({ title: '昨日执行中', date: '2026-03-25', status: TaskStatus.RUNNING });
       // 创建今日任务（不应被过期）
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDay();
       const id3 = await TaskService.create({ title: '今日待办', date: today, status: TaskStatus.PENDING });
       // 创建昨日已完成任务（不应被过期）
       const id4 = await TaskService.create({ title: '昨日已完成', date: '2026-03-25', status: TaskStatus.COMPLETED });
