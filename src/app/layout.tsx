@@ -1,9 +1,10 @@
+import { connection } from 'next/server';
+import { headers } from 'next/headers';
+import { homeOriginFor } from '@/lib/home-origin';
 import type { Metadata, Viewport } from "next";
 import { Nunito, DM_Sans, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Sidebar } from "@/components/Sidebar";
-import { MobileNav } from "@/components/MobileNav";
-import { MobileTopBar } from "@/components/MobileTopBar";
+import { AppFrame } from "@/components/AppFrame";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { VisitorTracker } from "@/components/providers/VisitorTracker";
 
@@ -34,11 +35,15 @@ export const viewport: Viewport = {
   themeColor: "#f4f6fc",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  await connection();
+  const homeOrigin = process.env.PACE_DEPLOYMENT === 'home'
+    ? homeOriginFor((await headers()).get('host')) ?? process.env.PACE_HOME_ORIGIN ?? 'disabled'
+    : null;
   return (
     <html
       lang="zh-CN"
@@ -46,25 +51,15 @@ export default function RootLayout({
       className={`${nunito.variable} ${dmSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-dvh flex flex-col" suppressHydrationWarning>
-        <AuthProvider>
-          <VisitorTracker />
+        <AuthProvider homeOrigin={homeOrigin}>
+          {!homeOrigin && <VisitorTracker />}
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[120] focus:rounded-xl focus:bg-primary focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:shadow-glow"
           >
             跳到主要内容
           </a>
-          <Sidebar />
-          <MobileTopBar />
-          <div className="flex flex-1 flex-col md:pl-[280px]">
-            <main
-              id="main-content"
-              className="mx-auto w-full max-w-[1180px] flex-1 px-4 pt-4 pb-28 sm:px-6 md:px-8 md:pb-12 md:pt-8"
-            >
-              {children}
-            </main>
-          </div>
-          <MobileNav />
+          <AppFrame>{children}</AppFrame>
         </AuthProvider>
       </body>
     </html>
