@@ -50,7 +50,7 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
   const [quotaDialogMessage, setQuotaDialogMessage] = useState('');
   const [title, setTitle] = useState('');
   const [estTime, setEstTime] = useState<string>('25');
-  const [actTime, setActTime] = useState<string>('15');
+  const [actTime, setActTime] = useState<string>('');
   const [schedule,setSchedule]=useState<FlexSchedule>();
   const [saveError,setSaveError]=useState('');
   const [sign,setSign]=useState(false);
@@ -228,7 +228,7 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
         return;
       }
       if (!review.length || !review.every(validHomework)) {
-        setBatchError('请核对标题、标签和用时，分钟数需为 1 到 720 之间的整数。');
+        setBatchError('请核对标题、标签和用时。分钟数需为 1 到 720 之间的整数，校内用时可留空。');
         return;
       }
       const clean = review.map(row=>({...row,tags:[...new Set(row.tags.filter(Boolean))]}));
@@ -256,6 +256,8 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
         .filter(Boolean);
 
       setSaveError('');
+      if (isSchoolDone && actTime && (!Number.isInteger(Number(actTime)) || Number(actTime) < 1 || Number(actTime) > 1440))
+        throw Error('校内用时可留空，填写时请输入 1 到 1440 之间的整数。');
       if(schedule) {
         if(schedule.end && schedule.end<localDay()) throw Error('请选择今天或之后的结束日期');
         await savePlan({title,minutes:Number(estTime),tags:tagArray,description:description.trim(),
@@ -265,7 +267,7 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
         study:sign?{sign:true}:undefined,
         description: description.trim() || undefined,
         est_time: isSchoolDone ? 0 : (parseInt(estTime, 10) || 0),
-        act_time: isSchoolDone ? (parseInt(actTime, 10) || 0) : 0,
+        act_time: isSchoolDone ? Number(actTime) : 0,
         tags: tagArray,
         is_school_done: isSchoolDone,
         status: isSchoolDone ? TaskStatus.COMPLETED : defaultStatus,
@@ -278,7 +280,7 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
       setSign(false);
       setTitle('');
       setEstTime('25');
-      setActTime('15');
+      setActTime('');
       setIsSchoolDone(false);
       setTags('');
       setDescription('');
@@ -525,7 +527,10 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
               type="checkbox" 
               id="is_school_done" 
               checked={isSchoolDone}
-              onChange={(e) => setIsSchoolDone(e.target.checked)}
+              onChange={(e) => {
+                setIsSchoolDone(e.target.checked);
+                if (!e.target.checked) setActTime('');
+              }}
               className="mt-0.5 size-4 rounded border-input text-primary accent-[var(--primary)]"
             />
             <Label htmlFor="is_school_done" className="cursor-pointer font-medium leading-snug text-foreground">
@@ -550,9 +555,10 @@ export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultSta
             </div>
           ) : (
             <div className="flex flex-col gap-2">
-              <Label htmlFor="act_time">实际用时（分钟）</Label>
+              <Label htmlFor="act_time">校内用时（分钟，选填）</Label>
               <Input
                 id="act_time"
+                placeholder="不清楚可留空"
                 type="number"
                 value={actTime}
                 onChange={(e) => setActTime(e.target.value)}

@@ -7,6 +7,8 @@ export interface Homework {
   school: boolean;
   sign: boolean;
   suggested?: boolean;
+  // Only used while reviewing. Keep the estimate separate from time spent at school.
+  alternateMinutes?: number;
 }
 
 const subjects: Record<string, string> = { 语: '语文', 英: '英语', 外: '英语', 数: '数学' };
@@ -108,16 +110,27 @@ export function parseHomework(raw: string, history: Task[] = [], tags: string[] 
       .trim();
     if (!title) continue;
     for (const t of tags) own.add(t);
+    const estimateForHome = estimate(title, history);
     rows.push({
       title,
       tags: [...own],
       school: checked,
       sign: /签字|签名|家长检查/.test(title),
-      ...(time ? { minutes: Number(time[1] || time[2]) } : estimate(title, history)),
+      ...(time ? { minutes: Number(time[1] || time[2]) } : checked ? { minutes: 0 } : estimateForHome),
+      ...(checked ? { alternateMinutes: estimateForHome.minutes } : {}),
     });
     checked = false;
   }
   return rows;
+}
+
+export function toggleSchool(row: Homework): Homework {
+  return {
+    ...row,
+    school: !row.school,
+    minutes: row.alternateMinutes ?? (row.school ? estimate(row.title, []).minutes : 0),
+    alternateMinutes: row.minutes,
+  };
 }
 
 export function toTask(row: Homework, status = TaskStatus.PENDING, goal?: string): CreateTaskInput {
@@ -143,7 +156,7 @@ export function validHomework(row: Homework) {
     row.tags.length <= 30 &&
     row.tags.every((t) => typeof t === 'string' && t.length <= 80) &&
     Number.isInteger(row.minutes) &&
-    row.minutes >= 1 &&
+    row.minutes >= (row.school === true ? 0 : 1) &&
     row.minutes <= 720 &&
     typeof row.school === 'boolean' &&
     typeof row.sign === 'boolean'

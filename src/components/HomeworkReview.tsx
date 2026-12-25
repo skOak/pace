@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
-import type { Homework } from '@/lib/homework';
+import { toggleSchool, type Homework } from '@/lib/homework';
 
 interface Props {
   rows: Homework[];
@@ -61,6 +61,7 @@ export function HomeworkReview({ rows, onChange, photo }: Props) {
               <input
                 className={field + ' max-w-20'}
                 aria-label={row.school ? '校内用时' : '预计用时'}
+                placeholder={row.school ? '选填' : undefined}
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -77,7 +78,7 @@ export function HomeworkReview({ rows, onChange, photo }: Props) {
                 className="size-5 accent-primary"
                 type="checkbox"
                 checked={row.school}
-                onChange={(e) => edit(i, { school: e.target.checked })}
+                onChange={() => edit(i, toggleSchool(row))}
               />
               校内完成
             </label>
@@ -90,7 +91,8 @@ export function HomeworkReview({ rows, onChange, photo }: Props) {
               />
               需签字
             </label>
-            {row.suggested && <small className="text-mint-strong">参考最近同类作业</small>}
+            {row.school ? <small className="text-muted-foreground">校内用时可留空</small> :
+              row.suggested && <small className="text-mint-strong">参考最近同类作业</small>}
           </div>
         </fieldset>
       ))}

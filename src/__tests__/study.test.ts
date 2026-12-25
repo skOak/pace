@@ -2,7 +2,7 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { db } from '@/lib/db';
 import { TaskService } from '@/services/task-service';
 import { operate, readClock, reconcileClock, moveNext, undoFinish } from '@/services/study-service';
-import { parseHomework, toTask, validHomework } from '@/lib/homework';
+import { parseHomework, toTask, validHomework, toggleSchool } from '@/lib/homework';
 import { TaskStatus } from '@/lib/types';
 import { defaults, forecast, newClock, ordered, remaining } from '@/lib/study-clock';
 import { localDay } from '@/lib/day';
@@ -270,4 +270,24 @@ it('本地日期在凌晨仍按当天归类', async () => {
   vi.setSystemTime(new Date(2026, 11, 21, 0, 15));
   const id = await add();
   expect((await db.tasks.get(id))!.date).toBe('2026-12-21');
+});
+
+it('校内完成未填时间时不保存估时，保留用户明确写出的分钟数', () => {
+  const [blank, explicit] = parseHomework('练习册 ✓\n朗读 8分钟 ✓');
+  expect(blank.minutes).toBe(0);
+  expect(validHomework(blank)).toBe(true);
+  expect(validHomework({...blank,school:false})).toBe(false);
+  expect(validHomework({...blank,minutes:-1})).toBe(false);
+  expect(toTask(blank)).toMatchObject({act_time:0,est_time:0,is_school_done:true});
+  expect(toTask(explicit).act_time).toBe(8);
+});
+
+it('切换校内状态时保留两套输入，不复制默认估时和历史推荐',()=>{
+  const [pending]=parseHomework('练习册');
+  const school=toggleSchool(pending);
+  expect(school.minutes).toBe(0);
+  expect(toggleSchool(school).minutes).toBe(25);
+  const edited=toggleSchool({...school,minutes:7});
+  expect(toggleSchool(edited).minutes).toBe(7);
+  expect(toggleSchool({...pending,suggested:true,minutes:13}).minutes).toBe(0);
 });

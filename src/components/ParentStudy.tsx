@@ -237,7 +237,9 @@ export function ParentStudy({ desk }: { desk: boolean }) {
                 <button className="min-h-12 min-w-0 flex-1 text-left" onClick={() => setDetail(task.id)}>
                   <strong className="block break-words">{task.title}</strong>
                   <span className="mt-1 block text-sm text-muted-foreground">
-                    {status} · 已用 {Math.round(duration(task))} / 预计 {task.est_time} 分钟
+                    {task.is_school_done
+                      ? '校内完成 · ' + (task.act_time ? task.act_time + ' 分钟' : '用时未填')
+                      : `${status} · 已用 ${Math.round(duration(task))} / 预计 ${task.est_time} 分钟`}
                     {practiceNote(task) && ' · ' + practiceNote(task)}
                     {task.study?.createdBy === 'parent'
                       ? ' · 家长添加'

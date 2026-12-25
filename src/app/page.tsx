@@ -820,7 +820,7 @@ export default function TodayPage() {
                       </div>
                       <div className="shrink-0 text-right">
                         <p className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                          {isNA ? formatDuration(task.act_time) : `${formatDuration(task.act_time)} / ${formatDuration(task.est_time)}`}
+                          {task.is_school_done && !task.act_time ? '用时未填' : isNA ? formatDuration(task.act_time) : `${formatDuration(task.act_time)} / ${formatDuration(task.est_time)}`}
                         </p>
                         <div className="mt-1 h-1 w-20 overflow-hidden rounded-full bg-muted">
                           <div
