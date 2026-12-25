@@ -16,16 +16,9 @@ function getLocalIPs() {
 }
 
 const nextConfig: NextConfig = {
+  ...(process.env.PACE_STANDALONE === '1' ? { output: 'standalone' as const } : {}),
   // 将当前本机的所有动态局域网 IP 加入 Next.js 白名单，防止路由器重分配导致失效
   allowedDevOrigins: [...getLocalIPs(), 'localhost'],
-  async rewrites() {
-    return [
-      {
-        source: '/api/tencent-ocr',
-        destination: 'https://ocr.tencentcloudapi.com/',
-      },
-    ];
-  },
   async headers() {
     if (process.env.NODE_ENV === 'development') return [];
     return [

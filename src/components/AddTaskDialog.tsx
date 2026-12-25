@@ -1,12 +1,18 @@
 'use client';
+import { FlexFields } from './FlexFields';
+import { savePlan } from '@/services/flex-service';
+import type { FlexSchedule } from '@/lib/types';
+import { localDay } from '@/lib/day';
 
 import { useState, useEffect, useRef } from 'react';
-import { Plus, Camera, Image as ImageIcon, PenLine, ListPlus, Lightbulb, Sparkles } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Plus, Camera, Image as ImageIcon, PenLine, ListPlus, Lightbulb } from 'lucide-react';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { TaskStatus, type Goal } from '@/lib/types';
 import { TaskService } from '@/services/task-service';
 import { StatsService } from '@/services/stats-service';
-import { OcrService } from '@/services/ocr-service';
+import { OcrService, QuotaExceededError } from '@/services/ocr-service';
+import type { OcrProvider } from '@/lib/ocr-server';
 import { GoalService } from '@/services/goal-service';
 import { ImageCropper } from '@/components/ImageCropper';
 import { Button } from '@/components/ui/button';
@@ -15,7 +21,6 @@ import { Label } from '@/components/ui/label';
 import { MarkdownEditor } from '@/components/ui/markdown-editor';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useAuth } from '@/components/providers/AuthProvider';
-import { QuotaExceededError } from '@/services/ocr-service';
 import {
   Dialog,
   DialogContent,
@@ -25,13 +30,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
+import { db } from '@/lib/db';
+import { parseHomework, validHomework, toTask, type Homework } from '@/lib/homework';
+import { HomeworkReview } from './HomeworkReview';
+
 interface AddTaskDialogProps {
+  inline?: boolean;
+  welcome?: HTMLElement|null;
+  assign?: (rows: Homework[]) => Promise<void>;
   onTaskAdded?: () => void;
   defaultStatus?: TaskStatus;
   defaultGoalId?: string;
 }
 
-export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING, defaultGoalId }: AddTaskDialogProps) {
+export function AddTaskDialog({ welcome, inline, assign, onTaskAdded, defaultStatus = TaskStatus.PENDING, defaultGoalId }: AddTaskDialogProps) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false);
@@ -39,6 +51,9 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
   const [title, setTitle] = useState('');
   const [estTime, setEstTime] = useState<string>('25');
   const [actTime, setActTime] = useState<string>('15');
+  const [schedule,setSchedule]=useState<FlexSchedule>();
+  const [saveError,setSaveError]=useState('');
+  const [sign,setSign]=useState(false);
   const [isSchoolDone, setIsSchoolDone] = useState(false);
   const [tags, setTags] = useState<string>('');
   const [frequentTags, setFrequentTags] = useState<string[]>([]);
@@ -48,6 +63,8 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
   const [smartBufferSuggestion, setSmartBufferSuggestion] = useState<string | null>(null);
   
   // 批量添加状态
+  const [review, setReview] = useState<Homework[] | null>(null);
+  const [batchError, setBatchError] = useState('');
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
   const [batchSelectedTags, setBatchSelectedTags] = useState<string[]>([]);
@@ -81,12 +98,13 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
     e.target.value = '';
   };
 
-  const handleCropSave = async (base64Img: string) => {
+  const handleCropSave = async (base64Img: string, provider: OcrProvider) => {
     setIsProcessingOcr(true);
     try {
-      const resultText = await OcrService.recognizeImage(base64Img, !!user);
+      const resultText = await OcrService.recognizeImage(base64Img, !!user, provider);
       if (resultText && resultText.trim()) {
-        setBatchText(prev => prev ? prev + '\n' + resultText : resultText);
+        setBatchText(resultText);
+        setReview(parseHomework(resultText, assign ? [] : await TaskService.getAll()));
         setBatchOpen(true);
         setCropperOpen(false);
       } else {
@@ -102,11 +120,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       }
     } finally {
       setIsProcessingOcr(false);
-      // 可选：在这里清理 url，但保持弹窗可能需要重新裁剪（此处假设成功或失败后重置）
-      if (!cropperOpen && selectedImageUrl) {
-        URL.revokeObjectURL(selectedImageUrl);
-        setSelectedImageUrl('');
-      }
+
     }
   };
   const handleBatchTagClick = (tag: string) => {
@@ -134,6 +148,9 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
 
   useEffect(() => {
     if (!batchOpen) {
+      setReview(null);
+      setSelectedImageUrl('');
+      setBatchError('');
       setBatchSelectedTags([]);
       setTagInputText('');
       setBatchText('');
@@ -159,6 +176,8 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       GoalService.getActiveGoals().then(goals => setActiveGoals(goals));
     }
   }, [open, batchOpen]);
+
+  useEffect(() => () => { if (selectedImageUrl) URL.revokeObjectURL(selectedImageUrl); }, [selectedImageUrl]);
 
   // 当标签发生变化时，防抖检查 Smart Buffer
   useEffect(() => {
@@ -198,144 +217,29 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
   };
 
   const handleBatchSave = async () => {
-    if (!batchText.trim()) return;
-
+    if (loading) return;
     setLoading(true);
+    setBatchError('');
     try {
-      const initialLines = batchText.split('\n').map(l => l.trim()).filter(Boolean);
-      const rawLines: string[] = [];
-      
-      // 预处理：将类似 "英:1.订卷..." 的合并写法拆分成 "英:" 和 "1.订卷..." 两行
-      for (const l of initialLines) {
-        const mixMatch = l.match(/^([a-zA-Z\u4e00-\u9fa5]{1,5}[:：])\s*([-*+]|\d+[.、]\s*.*)/);
-        if (mixMatch) {
-          rawLines.push(mixMatch[1]);
-          rawLines.push(mixMatch[2]);
-        } else {
-          rawLines.push(l);
-        }
+      if (!review) {
+        const rows = parseHomework(batchText, assign ? [] : await TaskService.getAll(), batchSelectedTags);
+        if (!rows.length) setBatchError('没有找到作业，请每行写一项。');
+        else setReview(rows);
+        return;
       }
-
-      const lines: string[] = [];
-      const bulletRegex = /^(?:\[?(?:✓|v|√|✅|☑️|✔️|✔|校内完成)\]?)?\s*(?:[-*+]|\d+[.、])\s*(?:(?:✓|v|√|✅|☑️|✔️|✔)\s*)?$/i;
-      const bulletPrefixRegex = /^(?:\[?(?:✓|v|√|✅|☑️|✔️|✔|校内完成)\]?)?\s*(?:[-*+]|\d+[.、])/i;
-
-      for (let i = 0; i < rawLines.length; i++) {
-        let line = rawLines[i];
-        
-        // 如果这行仅仅是个标号（如 "2." 或 "√ 2."），尝试合并下一行
-        if (bulletRegex.test(line) && i + 1 < rawLines.length) {
-          const nextLine = rawLines[i + 1];
-          // 如果下一行不是一个新标号（也不是明确的组头），就合并，解决 OCR 换行断裂问题
-          if (!bulletPrefixRegex.test(nextLine)) {
-             line = line + ' ' + nextLine;
-             i++;
-          }
-        }
-        lines.push(line);
+      if (!review.length || !review.every(validHomework)) {
+        setBatchError('请核对标题、标签和用时，分钟数需为 1 到 720 之间的整数。');
+        return;
       }
-
-      let currentGroupTag = '';
-
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const trimmed = line.trim();
-        
-        let rawTitle = trimmed;
-        let groupTagToAdd = '';
-
-        // 判断当前行是否为子任务 (支持 - 或 * 或 + 或数字如 1. 1、 开头，允许包含前的 √)
-        const subTaskMatch = line.match(/^(\s*(?:\[?(?:✓|v|√|✅|☑️|✔️|✔|校内完成)\]?\s*)?)(?:[-*+]|\d+[.、])\s*(.*)/i);
-        if (subTaskMatch) {
-          rawTitle = subTaskMatch[1] + subTaskMatch[2];
-          groupTagToAdd = currentGroupTag; // 继承上方科目
-        } else {
-          // 当前不是子任务，判定它是普通的独立任务(Format 1)，还是科目组Header(Format 2)
-          let isGroupHeader = false;
-          if (i + 1 < lines.length) {
-            const nextLine = lines[i + 1];
-            if (bulletPrefixRegex.test(nextLine)) {
-              isGroupHeader = true;
-            }
-          }
-          if (isGroupHeader) {
-            // 解析Header可能自带的部分特殊符号（为了干净），一般就是纯文本，比如“语文”
-            let headerName = trimmed.replace(/[:：\s]+$/, '');
-            // 自动补全简略科目
-            if (headerName === '语') headerName = '语文';
-            if (headerName === '数') headerName = '数学';
-            if (headerName === '英' || headerName === '外') headerName = '英语';
-            
-            currentGroupTag = headerName;
-            continue; // 跳过，不创建任务
-          } else {
-            // 普通的第一种格式，清理掉先前的分组状态以防串连
-            currentGroupTag = '';
-          }
-        }
-
-        let isSchoolDone = false;
-        let estTime = 25; // 默认时长
-        let taskTags: string[] = [];
-        let title = rawTitle;
-
-        // 解析 [✓...] 或 ✓、√ 或 校内完成 (支持紧贴文本如 签字√)
-        const schoolDoneRegex = /\[?(?:✓|v|√|✅|☑|☑️|✔️|✔|校内完成)\]?/i;
-        const schoolDoneMatch = title.match(schoolDoneRegex) || title.match(/(?:^|\s)v(?:\s|$)/i);
-        if (schoolDoneMatch) {
-          isSchoolDone = true;
-          // 全局移除所有相关符号，并特别处理可能残留的不可见 variation selector (\uFE0F)
-          title = title.replace(/\[?(?:✓|√|✅|☑|☑️|✔️|✔|校内完成)\]?/gi, '').replace(/\uFE0F/g, '');
-          title = title.replace(/(?:^|\s)v(?:\s|$)/gi, ' ');
-        }
-
-        // 解析 [xxm] 或 xxm 或 xx分钟
-        const timeMatch = title.match(/\[(\d+)\s*m?\]/i) || title.match(/(?:^|\s)(\d+)(m|分钟)(?:\s|$)/i);
-        if (timeMatch) {
-          estTime = parseInt(timeMatch[1] || timeMatch[2], 10);
-          title = title.replace(timeMatch[0], '');
-        }
-
-        // 解析 [#标签1,标签2] 或 #标签1,标签2 (支持紧贴任务名，支持逗号后跟空格如 #课内, 数学)
-        const tagMatch = title.match(/\[#(.*?)\]/) || title.match(/#([^\s,，]+(?:[,，]\s*[^\s,，]+)*)/);
-        if (tagMatch) {
-          const tagStr = tagMatch[1] || tagMatch[2];
-          taskTags = tagStr.split(/[,，\s;；]+/).map(t => t.trim()).filter(Boolean);
-          title = title.replace(tagMatch[0], '');
-        }
-
-        // 追加分组大标签并去重
-        if (groupTagToAdd && !taskTags.includes(groupTagToAdd)) {
-          taskTags.push(groupTagToAdd);
-        }
-
-        // 追加弹窗顶部统一选择的额外全局标签并去重
-        batchSelectedTags.forEach(btag => {
-          if (!taskTags.includes(btag)) {
-            taskTags.push(btag);
-          }
-        });
-
-        title = title.replace(/\s+/g, ' ').trim();
-        if (!title) continue;
-
-        await TaskService.create({
-          title,
-          est_time: isSchoolDone ? 0 : estTime,
-          act_time: isSchoolDone ? estTime : 0, // 校内完成将其解析的时长作为实际时长
-          tags: taskTags,
-          is_school_done: isSchoolDone,
-          status: isSchoolDone ? TaskStatus.COMPLETED : defaultStatus,
-          goal_id: selectedGoalId || undefined,
-          is_session: !!selectedGoalId,
-        });
-      }
-
-      setBatchText('');
+      const clean = review.map(row=>({...row,tags:[...new Set(row.tags.filter(Boolean))]}));
+      if (assign) await assign(clean);
+      else await db.transaction('rw', [db.tasks, db.sync_queue], async () => {
+        for (const row of clean) await TaskService.create(toTask(row, defaultStatus, selectedGoalId));
+      });
       setBatchOpen(false);
-      if (onTaskAdded) onTaskAdded();
+      onTaskAdded?.();
     } catch (error) {
-      console.error('Failed to parse batch tasks:', error);
+      setBatchError(error instanceof Error ? error.message : '保存失败，请重试。');
     } finally {
       setLoading(false);
     }
@@ -351,8 +255,14 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
         .map((t) => t.trim())
         .filter(Boolean);
 
-      await TaskService.create({
+      setSaveError('');
+      if(schedule) {
+        if(schedule.end && schedule.end<localDay()) throw Error('请选择今天或之后的结束日期');
+        await savePlan({title,minutes:Number(estTime),tags:tagArray,description:description.trim(),
+          schedule:{...schedule,sign,goalId:selectedGoalId||undefined}});
+      } else await TaskService.create({
         title: title.trim(),
+        study:sign?{sign:true}:undefined,
         description: description.trim() || undefined,
         est_time: isSchoolDone ? 0 : (parseInt(estTime, 10) || 0),
         act_time: isSchoolDone ? (parseInt(actTime, 10) || 0) : 0,
@@ -364,6 +274,8 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       });
 
       // 重置表单
+      setSchedule(undefined);
+      setSign(false);
       setTitle('');
       setEstTime('25');
       setActTime('15');
@@ -379,7 +291,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
         onTaskAdded();
       }
     } catch (error) {
-      console.error('Failed to create task:', error);
+      setSaveError(error instanceof Error?error.message:'保存失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -405,20 +317,26 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
       />
 
       {/* 悬浮操作枢纽 */}
-      <div className="fixed bottom-24 right-5 z-40 md:bottom-8 md:right-8">
+      {welcome ? createPortal(<div className="desk-capture">
+        <button onClick={()=>cameraInputRef.current?.click()}><Camera/>拍作业</button>
+        <button onClick={()=>fileInputRef.current?.click()}><ImageIcon/>相册截图</button>
+        <button onClick={()=>setBatchOpen(true)}><ListPlus/>粘贴备忘录</button>
+        <button onClick={()=>setOpen(true)}><PenLine/>手动填写</button>
+      </div>, welcome) : <div className={inline ? 'flex items-center gap-2' : 'fixed bottom-24 right-5 z-40 md:bottom-8 md:right-8'}>
+        {inline && <Button variant="outline" className="min-h-11 rounded-2xl px-3" onClick={() => cameraInputRef.current?.click()}><Camera/>拍作业</Button>}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
               <Button
-                className="size-14 rounded-full bg-gradient-to-br from-primary via-[#5b5bf0] to-grape text-white shadow-glow transition-transform duration-200 hover:scale-105 hover:shadow-[0_20px_46px_-14px_rgb(79_91_247/0.75)]"
-                size="icon"
-                aria-label="添加任务"
+                className={inline ? "min-h-11 rounded-2xl px-3" : "size-14 rounded-full bg-gradient-to-br from-primary via-[#5b5bf0] to-grape text-white shadow-glow transition-transform duration-200 hover:scale-105 hover:shadow-[0_20px_46px_-14px_rgb(79_91_247/0.75)]"}
+                size={inline ? "default" : "icon"}
+                aria-label={inline ? "录入作业" : "添加任务"}
               />
             }
           >
-            <Plus className="size-6" aria-hidden="true" />
+            <Plus className="size-6" aria-hidden="true" />{inline && "录入"}
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end" sideOffset={14} className="w-56 p-2">
+          <DropdownMenuContent side={inline ? "bottom" : "top"} align="end" sideOffset={14} className="w-56 p-2">
             <DropdownMenuItem 
               className="min-h-12 gap-3 rounded-xl px-2.5"
               onClick={() => cameraInputRef.current?.click()}
@@ -453,14 +371,14 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
                 <ListPlus className="size-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold leading-tight">批量添加</p>
-                <p className="text-[10px] font-medium text-muted-foreground">一次整理一整天</p>
+                <p className="text-sm font-semibold leading-tight">粘贴备忘录</p>
+                <p className="text-[10px] font-medium text-muted-foreground">多行文字批量录入</p>
               </div>
             </DropdownMenuItem>
             
             <DropdownMenuItem 
               className="min-h-12 gap-3 rounded-xl px-2.5"
-              onClick={() => setOpen(true)}
+              onClick={() => assign ? setBatchOpen(true) : setOpen(true)}
             >
               <div className="flex size-9 items-center justify-center rounded-xl bg-coral-soft text-accent-strong">
                 <PenLine className="size-4" aria-hidden="true" />
@@ -472,24 +390,32 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+      </div>}
 
       {/* 批量添加弹窗 */}
-      <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
-        <DialogContent className="sm:max-w-[560px]">
+      <Dialog open={batchOpen} onOpenChange={v=>{if (!loading) setBatchOpen(v)}}>
+        <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-[610px] md:max-w-[min(94vw,912px)]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <span className="flex size-9 items-center justify-center rounded-xl bg-grape-soft text-grape-strong">
                 <ListPlus className="size-[18px]" aria-hidden="true" />
               </span>
-              批量添加任务
+              {review ? "核对作业" : "从备忘录录入"}
             </DialogTitle>
             <DialogDescription className="pt-1">
-              支持单行解析（空格分隔）或树状层级解析，自动识别时长 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">45m</code>、标签 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">#课内</code> 与完成符号 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">✓</code>。
+              {review ? '点选校内已完成的作业，核对页码和预计用时。' : '从备忘录粘贴或直接输入，每行一项。也可以写科目、分钟数和 ✓。'}
             </DialogDescription>
           </DialogHeader>
+          <div className="overflow-y-auto overscroll-contain pr-1">
+          {review ? <HomeworkReview rows={review} onChange={setReview} photo={selectedImageUrl} /> :
           <div className="grid gap-3 py-2">
-            
+            <textarea
+              className="min-h-[180px] w-full rounded-2xl border border-input bg-card p-4 text-base"
+              placeholder={"语文：\n1. 预习第14课 10分钟\n2. 背诵课文 ✓\n数学：练习册 P39"}
+              value={batchText} onChange={e=>setBatchText(e.target.value)}
+              aria-label="批量任务文本"
+            />
+            {!assign && <details><summary className="min-h-11 py-3 font-semibold">附加标签与关联目标</summary>
             {/* 批量应用全局标签输入框 */}
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-semibold text-muted-foreground">该批次附加的全局标签（可选）</span>
@@ -551,27 +477,18 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               )}
             </div>
 
-            <div className="rounded-xl bg-primary-soft/60 p-2.5 text-[11px] leading-relaxed text-primary-strong">
-              <p className="flex items-center gap-1.5 font-semibold">
-                <Sparkles className="size-3.5" aria-hidden="true" /> 示例
-              </p>
-              <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-primary-strong/80">{"数学\n  - 练习册复习 45m ✓\n语文\n  - 阅读报纸 #阅读 30m\n  - 背诵 15m"}</pre>
-            </div>
-
-            <textarea
-              className="flex min-h-[200px] w-full rounded-2xl border border-input bg-card px-3.5 py-3 text-[13px] leading-relaxed outline-none transition-all placeholder:text-muted-foreground/70 hover:border-primary/25 focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/15 font-mono"
-              placeholder={"数学\n  - 练习册复习 45m ✓\n语文\n  - 阅读报纸 #阅读 30m\n  - 背诵 15m"}
-              value={batchText}
-              onChange={(e) => setBatchText(e.target.value)}
-              aria-label="批量任务文本"
-            />
+            </details>}
+          </div>}
           </div>
+          <div>
+          {batchError && <p role="alert" className="mb-4 text-destructive">{batchError}</p>}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBatchOpen(false)}>取消</Button>
-            <Button onClick={handleBatchSave} disabled={loading || !batchText.trim()}>
-              {loading ? '解析中…' : '确认批量生成'}
+            <Button className="min-h-11" variant="outline" disabled={loading} onClick={() => review ? setReview(null) : setBatchOpen(false)}>{review ? '返回原文' : '取消'}</Button>
+            <Button className="min-h-11" onClick={handleBatchSave} disabled={loading || (review ? !review.length : !batchText.trim())}>
+              {loading ? '处理中…' : !review ? '核对清单' : (assign ? '发给孩子' : '确认录入')+' · '+review.length+' 项'}
             </Button>
           </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -586,7 +503,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
             添加新任务
           </DialogTitle>
           <DialogDescription className="pt-1">
-            录入一项新任务，它会自动排入你今天的节奏中。
+            {defaultStatus===TaskStatus.PENDING?'今天就做，或留在计划里自己选时间。':'存入收集箱，准备好时再安排。'}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 py-2">
@@ -601,7 +518,9 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               autoFocus
             />
           </div>
-          <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-3">
+          {defaultStatus===TaskStatus.PENDING && !isSchoolDone && <FlexFields allowToday value={schedule} onChange={setSchedule}/>}
+          <label className="flex min-h-11 items-center gap-3 font-semibold"><input className="size-5 accent-primary" type="checkbox" checked={sign} onChange={e=>setSign(e.target.checked)}/>完成后请家长签字</label>
+          {!schedule && <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-3">
             <input 
               type="checkbox" 
               id="is_school_done" 
@@ -613,7 +532,7 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
               在校已完成
               <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">直接记为完成，不计入专注时长</span>
             </Label>
-          </div>
+          </div>}
 
           {!isSchoolDone ? (
             <div className="flex flex-col gap-2">
@@ -724,22 +643,26 @@ export function AddTaskDialog({ onTaskAdded, defaultStatus = TaskStatus.PENDING,
           )}
         </div>
         <DialogFooter>
+          {saveError&&<p role="alert" className="text-destructive">{saveError}</p>}
           <Button variant="outline" onClick={() => setOpen(false)}>取消</Button>
           <Button onClick={handleSave} disabled={loading || !title.trim()}>
-            {loading ? '保存中…' : '保存任务'}
+            {loading ? '保存中…' : schedule?'保存计划':'保存任务'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <ImageCropper 
-      open={cropperOpen} 
+    {cropperOpen && <ImageCropper
+      loggedIn={!!user}
       onOpenChange={(open) => {
-        if (!isProcessingOcr) setCropperOpen(open);
-      }} 
-      imageUrl={selectedImageUrl} 
+        if (!isProcessingOcr && !open) {
+          setCropperOpen(false);
+          setSelectedImageUrl('');
+        }
+      }}
+      imageUrl={selectedImageUrl}
       onCropSave={handleCropSave}
       isProcessing={isProcessingOcr}
-    />
+    />}
     <ConfirmDialog
       open={quotaDialogOpen}
       onOpenChange={setQuotaDialogOpen}

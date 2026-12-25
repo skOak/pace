@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { DataService } from '@/services/data-service';
 import { SettingsService } from '@/services/settings-service';
+import { OcrService } from '@/services/ocr-service';
+import type { OcrPolicy } from '@/lib/ocr-server';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,7 +28,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useAuth } from '@/components/providers/AuthProvider';
 
 export default function SettingsPage() {
-  const { user } = useAuth();
+  const { user,homeOrigin } = useAuth();
   const [importing, setImporting] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -45,12 +47,14 @@ export default function SettingsPage() {
   const [cropperImageUrl, setCropperImageUrl] = useState('');
 
   // OCR 设置状态
+  const [ocrPolicy, setOcrPolicy] = useState<OcrPolicy | null>();
   const [ocrSecretId, setOcrSecretId] = useState('');
   const [ocrSecretKey, setOcrSecretKey] = useState('');
   const [savingOcr, setSavingOcr] = useState(false);
   const [saveOcrSuccess, setSaveOcrSuccess] = useState(false);
 
   useEffect(() => {
+    OcrService.policy().then(setOcrPolicy, () => setOcrPolicy(null));
     const loadSettings = async () => {
       try {
         const sid = await SettingsService.getSecure('ocr_secret_id');
@@ -78,7 +82,7 @@ export default function SettingsPage() {
       let finalAvatarUrl = profileAvatar;
 
       // 如果属于内嵌的 Base64 产物且处于登录态，发起安全的直传拦截
-      if (user && profileAvatar.startsWith('data:')) {
+      if (user && !homeOrigin && profileAvatar.startsWith('data:')) {
         try {
           const res = await fetch(profileAvatar);
           const blob = await res.blob();
@@ -118,11 +122,12 @@ export default function SettingsPage() {
 
       // 如果当前是登录状态，执行上行链路同步：将最新资料推送到云端数据库
       if (user) {
-        await fetch('/api/auth/me', {
+        const result = await fetch('/api/auth/me', {
           method: 'PATCH',
-          body: JSON.stringify({ nickname: profileName, avatar: finalAvatarUrl }),
+          body: JSON.stringify({ account:user.uid, nickname: profileName, avatar: finalAvatarUrl }),
           headers: { 'Content-Type': 'application/json' }
         });
+        if(!result.ok) throw Error('账号资料同步失败');
       }
 
       setSaveProfileSuccess(true);
@@ -287,7 +292,7 @@ export default function SettingsPage() {
                   />
                   {user?.email && (
                     <p className="text-xs text-muted-foreground">
-                      当前云端账号：{user.email}
+                      {homeOrigin?'家庭账号':'当前云端账号'} · {user.email}
                     </p>
                   )}
                 </div>
@@ -357,10 +362,10 @@ export default function SettingsPage() {
                   variant="destructive-soft"
                   onClick={() => fileInputRef.current?.click()}
                   className="h-11 w-full px-4 sm:w-auto"
-                  disabled={importing}
+                  disabled={importing || !!(homeOrigin && user)}
                 >
                   <Upload className="size-4" aria-hidden="true" />
-                  {importing ? '恢复中...' : '导入数据恢复'}
+                  {homeOrigin && user ? '请到家庭页导入作业' : importing ? '恢复中...' : '导入数据恢复'}
                 </Button>
               </div>
             </div>
@@ -379,8 +384,27 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
 
-        {/* OCR 配置（仅未登录时展示） */}
-        {!user && (
+        {ocrPolicy?.provider === 'vision' && (
+          <Card>
+            <CardHeader>
+              <CardTitle>作业识别 · Apple Vision</CardTitle>
+              <CardDescription>
+                确认裁剪后，选中区域会发送到 Mac 上识别。无需腾讯云密钥，也不会自动转发到云端。
+                {!user && !ocrPolicy.allowGuests && '请先登录再使用拍照识别。'}
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+        {ocrPolicy === null && <p role="status">暂时无法确认作业识别方式。可以手动录入或粘贴作业。</p>}
+        {user && ocrPolicy?.provider === 'tencent' && (
+          <Card>
+            <CardHeader>
+              <CardTitle>作业识别 · 腾讯云</CardTitle>
+              <CardDescription>确认裁剪后，选中区域会经 Pace 发送到腾讯云。粘贴文字无需上传图片。</CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+        {!user && ocrPolicy?.provider === 'tencent' && (
           <Card>
             <CardHeader>
               <div className="flex items-start gap-2.5">
@@ -390,7 +414,7 @@ export default function SettingsPage() {
                 <div className="min-w-0">
                   <CardTitle>腾讯云 OCR 视觉识别配置</CardTitle>
                   <CardDescription>
-                    配置腾讯云 API 密钥以启用拍照录入功能。凭据会通过 AES-GCM 加密，并且仅持久化在您本机的浏览器中，绝不会被上传。
+                    访客使用自己的腾讯云密钥。密钥加密保存在当前浏览器中。确认识别时，选中区域和签名会经 Pace 发送到腾讯云。
                   </CardDescription>
                 </div>
               </div>
@@ -437,7 +461,7 @@ export default function SettingsPage() {
           </Card>
         )}
 
-        {/* 危险区域 */}
+        {!(homeOrigin && user) && (
         <Card className="mt-2 border-destructive/25">
           <CardHeader className="bg-destructive-soft/50">
             <div className="flex items-start gap-2.5">
@@ -469,7 +493,7 @@ export default function SettingsPage() {
               </Button>
             </div>
           </CardContent>
-        </Card>
+        </Card>)}
       </div>
 
       <AvatarCropper

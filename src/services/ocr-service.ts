@@ -1,4 +1,5 @@
 import { SettingsService } from './settings-service';
+import type { OcrPolicy, OcrProvider } from '@/lib/ocr-server';
 
 export class QuotaExceededError extends Error {
   constructor(message: string) {
@@ -29,51 +30,59 @@ async function sign(key: Uint8Array | string | ArrayBuffer, msg: string): Promis
     keyData as unknown as BufferSource,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign']
+    ['sign'],
   );
   return crypto.subtle.sign('HMAC', cryptoKey, enc.encode(msg));
 }
 
 export class OcrService {
-  /**
-   * OCR 统一识别接口
-   * @param base64Image 图片的 base64 字符串（可带或不带 data:image/jpeg;base64, 前缀）
-   * @param isLoggedIn 是否为云端接管状态。如果是，使用服务端算力中台；如果为否，使用本地存放的配置和签名。
-   * @returns 识别并处理好的文本行（用于输入到批量添加组件）
-   */
-  static async recognizeImage(base64Image: string, isLoggedIn: boolean = false): Promise<string> {
-    if (isLoggedIn) {
-      // 在线模式: 调用后端中台
+  static async policy(): Promise<OcrPolicy> {
+    const response = await fetch('/api/ocr/recognize', { cache: 'no-store' });
+    const policy = await response.json();
+    if (!response.ok || !['vision', 'tencent'].includes(policy?.provider)) {
+      throw new Error(policy?.error || '暂时无法确认识别方式');
+    }
+    return policy;
+  }
+
+  static async recognizeImage(
+    base64Image: string,
+    isLoggedIn: boolean,
+    provider: OcrProvider,
+  ): Promise<string> {
+    if (provider === 'vision' || isLoggedIn) {
       const response = await fetch('/api/ocr/recognize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64Image, type: 'general' })
+        body: JSON.stringify({ imageBase64: base64Image, type: 'general', provider }),
       });
-      
+
       if (response.status === 429) {
         const body = await response.json();
         throw new QuotaExceededError(body.message || '免费使用额度不足，请升级专业版获取更高使用额度。');
       }
-      
+
       if (!response.ok) {
         let msg = `OCR 接口请求失败：HTTP ${response.status}`;
-        try { 
-          const b = await response.json(); 
-          if(b.error) msg = b.error; 
-        } catch(e){}
+        try {
+          const b = await response.json();
+          if (b.error) msg = b.error;
+        } catch {
+          /* Use the HTTP status for non-JSON responses. */
+        }
         throw new Error(msg);
       }
-      
+
       const result = await response.json();
       return result.text || '';
     }
 
-    // === 以下为纯本地离线模式逻辑 ===
+    // 访客使用本机保存的腾讯云凭据签名，识别仍需联网。
     const secretId = await SettingsService.getSecure('ocr_secret_id');
     const secretKey = await SettingsService.getSecure('ocr_secret_key');
 
     if (!secretId || !secretKey) {
-      throw new Error('未配置本地腾讯云 OCR API 密钥，请前往设置页面配置。');
+      throw new Error('请先登录，或在设置中配置自己的腾讯云 OCR 密钥。');
     }
 
     // 剔除前缀
@@ -82,8 +91,8 @@ export class OcrService {
     const endpoint = '/api/tencent-ocr';
     const host = 'ocr.tencentcloudapi.com';
     const service = 'ocr';
-    const region = 'ap-guangzhou'; 
-    const action = 'GeneralAccurateOCR'; 
+    const region = 'ap-guangzhou';
+    const action = 'GeneralAccurateOCR';
     const version = '2018-11-19';
     const timestamp = Math.floor(Date.now() / 1000);
     const date = new Date(timestamp * 1000).toISOString().split('T')[0];
@@ -101,7 +110,7 @@ export class OcrService {
     const secretService = await sign(new Uint8Array(secretDate), service);
     const secretSigning = await sign(new Uint8Array(secretService), 'tc3_request');
     const signatureBuf = await sign(new Uint8Array(secretSigning), stringToSign);
-    
+
     // 转 hex
     const signature = Array.from(new Uint8Array(signatureBuf))
       .map((b) => b.toString(16).padStart(2, '0'))
@@ -112,9 +121,8 @@ export class OcrService {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
-        'Authorization': authorization,
+        Authorization: authorization,
         'Content-Type': 'application/json; charset=utf-8',
-        'Host': host,
         'X-TC-Action': action,
         'X-TC-Version': version,
         'X-TC-Timestamp': timestamp.toString(),
@@ -125,8 +133,7 @@ export class OcrService {
     });
 
     if (!response.ok) {
-      const errText = await response.text();
-      console.error('OCR Request Failed:', errText);
+      if (response.status === 409) throw new Error('识别方式已更改，请重新打开图片并确认');
       throw new Error(`OCR 接口请求失败：HTTP ${response.status}`);
     }
 
@@ -139,7 +146,9 @@ export class OcrService {
       return '';
     }
 
-    const lines: string[] = result.Response.TextDetections.map((item: any) => item.DetectedText);
+    const lines: string[] = result.Response.TextDetections.map(
+      (item: { DetectedText: string }) => item.DetectedText,
+    );
     return lines.join('\n');
   }
 }

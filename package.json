@@ -6,6 +6,8 @@
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
+    "vision:build": "mkdir -p build && swiftc -O -module-cache-path build/swift-cache scripts/vision/Recognize.swift -o build/pace-vision",
+    "vision:start": "node --env-file-if-exists=.env.local scripts/vision/server.mjs",
     "lint": "eslint",
     "test": "vitest run"
   },

@@ -1,6 +1,21 @@
 import React from 'react';
 
 export default function PrivacyPolicyPage() {
+  if (process.env.PACE_DEPLOYMENT === 'home') {
+    return (
+      <article className="mx-auto max-w-3xl space-y-5 px-5 py-10 leading-7">
+        <h1 className="text-2xl font-bold">家庭私网与数据</h1>
+        {process.env.PACE_HOME_ORIGIN?.startsWith('http://') && (
+          <p className="rounded-xl bg-sun-soft p-4">本机使用 HTTP 明文传输，家庭网络内的第三方可能读取密码、会话和作业。请使用专用密码，仅在可信网络中访问。</p>
+        )}
+        <p>访客作业只保存在当前浏览器。登录后按账号使用独立的本机缓存，复制访客作业需要你确认。退出会保留本机数据，在共用设备上请妥善管理浏览器和系统账号。</p>
+        <p>家庭服务器在 PostgreSQL 中保存账号、密码的加盐哈希、资料、任务、计时记录、日程、习惯、目标和家庭协作数据。Redis 管理登录会话和频率限制。登录最长持续 90 天。重设密码会使原有会话失效。</p>
+        <p>家长创建孩子账号时自动关联。关联期间，家长可查看孩子已同步的任务、资料和笔记、历史计时、日程、习惯、目标、留言和学习洞察，也能协助安排计划。孩子可自己录入、计时、自查并完成作业，实际签字由家长另行确认。</p>
+        <p>家长可解除关联，解除后家长失去对孩子学习数据的访问权限，孩子仍可使用原账号。积分、愿望和未接收的旧版作业会清除。各浏览器已经保存的本机缓存仍会保留。</p>
+        <p>确认识别时，选中区域会按界面显示的方式发送到 Mac 或腾讯云。Mac 模式不会自动切换到腾讯云。家庭共享清单不含作业照片。手动录入和粘贴无需上传图片。</p>
+      </article>
+    );
+  }
   return (
     <div className="max-w-3xl mx-auto py-12 px-6">
       <h1 className="text-3xl font-bold mb-8 text-gray-900 text-center">用户隐私协议</h1>
@@ -14,6 +29,8 @@ export default function PrivacyPolicyPage() {
         <ul className="list-disc pl-5 space-y-2">
           <li><strong>账户识别信息：</strong> 当您注册或登录时，我们可能要求您提供手机号以验证您的身份。为了实现离线数据接管至云端，我们会记录您的设备身份。</li>
           <li><strong>应用内产生的数据：</strong> 所有在您的设备本地生成的任务、习惯打卡、备忘录等数据，在未登录时100%留存本地。当您登录进行跨设备同步时，这部分内容将加密传输至我们的云端数据库。</li>
+          <li><strong>作业识别</strong> 确认前会显示识别方式。选中区域经 Pace 服务发送至 Mac 上的 Apple Vision 或腾讯云。Mac 模式不保存图片或识别结果，也不会自动切换到腾讯云。登录后使用腾讯云时，Pace 会缓存识别文字并记录调用次数。家庭清单不包含照片。手动输入或粘贴文字无需调用 OCR。</li>
+          <li><strong>家庭协作</strong> 双方通过配对码关联后，书桌会向家长共享当天的作业标题、预估和实际用时、状态及协助请求。家庭服务还保存双方昵称关联、待接收作业、计时默认值、积分和愿望。任一方解除关联时会清除共享清单，已接收的个人作业仍保留。</li>
           <li><strong>安全及防护追踪信息：</strong> 为保障服务处于安全的网络环境，预防防刷量及接口滥用（如 OCR 次数控制），当我们侦测到登录动作发生时，系统将记录并更新您的客户端 IP 地址、所使用的浏览器标识符 (User-Agent)、首次激活时间和最近一次使用时间。</li>
         </ul>
 
