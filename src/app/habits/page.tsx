@@ -1,7 +1,12 @@
 'use client';
+import { FlexPlanner } from '@/components/FlexPlanner';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
+import { localDay } from '@/lib/day';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { TaskActions } from '@/components/TaskActions';
 import { HabitService } from '@/services/habit-service';
 import { TaskService } from '@/services/task-service';
 import { TaskStatus, type HabitTemplate, type Task } from '@/lib/types';
@@ -135,11 +140,12 @@ export default function HabitsPage() {
   const [deleteHabit, setDeleteHabit] = useState<HabitTemplate | null>(null);
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
 
+  const {space}=useAuth();
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const allHabits = await HabitService.getAll();
-      const today = new Date().toISOString().slice(0, 10);
+      const allHabits = (await HabitService.getAll()).filter(h => h.frequency_type !== 'Flexible');
+      const today = localDay();
       const tasks = await TaskService.getByDate(today);
 
       setHabits(allHabits.sort((a, b) => {
@@ -156,6 +162,7 @@ export default function HabitsPage() {
     }
   }, []);
 
+  useStudyUpdates(loadData);
   useEffect(() => {
     loadData();
   }, [loadData]);
@@ -174,7 +181,7 @@ export default function HabitsPage() {
     // 检查这个刚刚建好/改好的习惯是否恰好符合今天，且今天还没生成，符合则自动帮他省去手动点的麻烦
     const template = await HabitService.getById(habitId);
     if (template && template.status === 'active' && HabitService.shouldGenerateToday(template, new Date())) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDay();
       const tasks = await TaskService.getByDate(today);
       const alreadyGenerated = tasks.some(t => t.template_id === template.id);
       if (!alreadyGenerated) {
@@ -185,7 +192,7 @@ export default function HabitsPage() {
   };
 
   const handleAddToToday = async (habit: HabitTemplate) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     await HabitService.generateTaskForDay(habit, today);
     loadData(); // 刷新列表状态
   };
@@ -226,7 +233,7 @@ export default function HabitsPage() {
   const handleRestart = async (habit: HabitTemplate) => {
     if (!habit.id) return;
     await HabitService.update(habit.id, { status: 'active' });
-    loadData();
+    await handleSaveDone(habit.id);
   };
 
   const handleConfirmDelete = async () => {
@@ -275,10 +282,10 @@ export default function HabitsPage() {
     const scheduledDays = isWeekly
       ? habit.frequency_rule
       : (habit.frequency_rule.includes(todayDate.getDate()) ? [todayDow] : []);
-    const showSkip = isActive && display.status === '待打卡' && typeof todaysTask?.id === 'number';
+    const showSkip = !space && isActive && display.status === '待打卡' && typeof todaysTask?.id === 'number';
 
     let primaryAction: React.ReactNode;
-    if (!isActive) {
+    if (!isActive || (space && display.status==='待打卡')) {
       primaryAction = (
         <Button
           variant="outline"
@@ -474,8 +481,9 @@ export default function HabitsPage() {
           </div>
 
           {/* 操作区 */}
-          <div className="mt-auto flex items-center gap-2">
+          <div className="mt-auto flex flex-wrap items-center gap-2">
             {primaryAction}
+            {todaysTask?.status===TaskStatus.COMPLETED && <TaskActions task={todaysTask} onSaved={loadData}/>}
             {showSkip ? (
               <Button
                 variant="warning"
@@ -499,8 +507,8 @@ export default function HabitsPage() {
         icon={Repeat}
         tone="mint"
         eyebrow="HABITS"
-        title="我的习惯"
-        subtitle="设定一次默认节奏，到点自动出现在「今天」；把意志力留给真正重要的事。"
+        title="习惯与计划"
+        subtitle="固定习惯会自动加入今天，弹性计划可以自己选时间。"
         actions={
           <Button
             onClick={handleCreate}
@@ -512,6 +520,7 @@ export default function HabitsPage() {
         }
       />
 
+      <FlexPlanner mode="habits" />
       {/* 今日节奏概览 */}
       <section className="relative overflow-hidden rounded-[24px] bg-card shadow-soft ring-1 ring-mint/15">
         <div aria-hidden="true" className="pointer-events-none absolute -top-16 right-0 size-48 rounded-full bg-mint-soft opacity-80 blur-3xl" />
@@ -548,7 +557,7 @@ export default function HabitsPage() {
         <EmptyState
           icon={Repeat}
           tone="mint"
-          title="还没有习惯模板"
+          title="还没有固定习惯"
           description="先建立一个最小节奏，比如每天早读 20 分钟，之后它会自动出现在今天。"
           action={
             <Button onClick={handleCreate} className="h-11 bg-mint-strong px-5 text-white hover:brightness-95">

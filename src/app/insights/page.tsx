@@ -1,5 +1,10 @@
 'use client';
+import { completedInRange } from '@/lib/flex';
+import { FlexReport } from '@/components/FlexPlanner';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
+import { localDay } from '@/lib/day';
 import { useState, useEffect } from 'react';
 import { StatsService, DayStat, TagStat } from '@/services/stats-service';
 import { ExecutionLogService } from '@/services/execution-log-service';
@@ -370,6 +375,7 @@ function InsightsSkeleton() {
 }
 
 export default function InsightsPage() {
+  const {space}=useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [anchors, setAnchors] = useState<DailyAnchor[]>([]);
   const [tagStats, setTagStats] = useState<TagStat[]>([]);
@@ -388,12 +394,12 @@ export default function InsightsPage() {
         await ensureDbReady();
         const now = new Date();
         const start = new Date();
-        let endStr = now.toISOString().slice(0, 10);
+        let endStr = localDay(now);
         if (dateRange === 'today') {
            // start relies on today
         } else if (dateRange === 'yesterday') {
            start.setDate(now.getDate() - 1);
-           endStr = start.toISOString().slice(0, 10);
+           endStr = localDay(start);
         } else if (dateRange === 'week') {
            start.setDate(now.getDate() - 6);
         } else if (dateRange === 'month') {
@@ -402,7 +408,7 @@ export default function InsightsPage() {
            start.setDate(now.getDate() - 364);
         }
 
-        const startStr = start.toISOString().slice(0, 10);
+        const startStr = localDay(start);
 
         const timeoutPromise = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('数据读取超时')), 12000));
         const [t, a, ts, ds] = await Promise.race([
@@ -439,6 +445,7 @@ export default function InsightsPage() {
     loadData();
   }, [dateRange, refreshTrigger]);
 
+  useStudyUpdates(()=>setRefreshTrigger(v=>v+1));
   if (dbError) {
     return <DbErrorScreen />;
   }
@@ -447,7 +454,7 @@ export default function InsightsPage() {
     return <InsightsSkeleton />;
   }
 
-  const allCompletedTasks = tasks.filter(t => t.status === TaskStatus.COMPLETED);
+  const allCompletedTasks = completedInRange(tasks);
   const validCompletedTasks = allCompletedTasks.filter(t => !t.is_school_done);
   const expiredTasks = tasks.filter(t => t.status === TaskStatus.EXPIRED);
   const totalCompleted = allCompletedTasks.length; // 任务数依然统计全部完成的
@@ -545,8 +552,8 @@ export default function InsightsPage() {
         icon={PieChart}
         tone="sun"
         eyebrow="Insights"
-        title="宏观洞察"
-        subtitle="通过长期视角复盘执行力，建立真实的节奏感。数据只来自你自己的记录。"
+        title={space?.selected?space.selected.name+'的学习洞察':'学习洞察'}
+        subtitle={space?'查看孩子的实际用时、任务完成情况和每一天的学习节奏。':'看看自己在哪里花了时间，下次安排得更从容。'}
         actions={
           <Tabs value={dateRange} onValueChange={(value) => setDateRange(value as DateRange)}>
             <TabsList
@@ -563,6 +570,15 @@ export default function InsightsPage() {
         }
       />
 
+      <section className="grid grid-cols-3 gap-3 rounded-3xl bg-card py-5 px-3 shadow-soft ring-1 ring-border/60" aria-label="学习节奏">
+        {[[tasks.reduce((n,t)=>n+(t.study?.pomodoros??0),0),'完成番茄轮次'],
+          [tasks.filter(t=>t.template_id&&!t.study?.period&&t.status===TaskStatus.COMPLETED).length+' / '+tasks.filter(t=>t.template_id&&!t.study?.period&&t.status!==TaskStatus.DRAFT).length,'习惯打卡'],
+          [tasks.filter(t=>t.status===TaskStatus.PAUSED).length,'暂停中任务']].map(([count,label])=><div key={label} className="text-center">
+          <strong className="block text-xl text-primary-strong">{count}</strong>
+          <span className="text-xs text-muted-foreground">{label}</span>
+        </div>)}
+      </section>
+      <FlexReport range={dateRange} />
       {/* 阶段总览 */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard

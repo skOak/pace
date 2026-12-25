@@ -1,5 +1,6 @@
 'use client';
 
+import { localDay } from '@/lib/day';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Flame, Minus } from 'lucide-react';
 import { StatsService, DayStat } from '@/services/stats-service';
@@ -16,8 +17,8 @@ export function WeeklyStrip() {
       const start = new Date();
       start.setDate(end.getDate() - 6);
 
-      const startDateStr = start.toISOString().slice(0, 10);
-      const endDateStr = end.toISOString().slice(0, 10);
+      const startDateStr = localDay(start);
+      const endDateStr = localDay(end);
 
       const s = await StatsService.getDailyStats(startDateStr, endDateStr);
       setStats(s);
@@ -27,7 +28,7 @@ export function WeeklyStrip() {
 
   if (stats.length === 0) return null;
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localDay();
   const successDays = stats.filter((d) => d.status === 'SUCCESS').length;
 
   const dayLabel = (dateStr: string) => {
