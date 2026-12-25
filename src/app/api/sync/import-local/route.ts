@@ -1,9 +1,13 @@
+import type { Task, Goal, ExecutionLog, HabitTemplate, DailyAnchor, GoalComment } from '@/lib/types'
+import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 import prisma from '@/lib/prisma'
 
 export async function POST(req: Request) {
+  // This legacy public handover replaces a whole account. Private users only upload changes.
+  if(process.env.PACE_DEPLOYMENT === 'home') return NextResponse.json({error:'家庭账号不允许覆盖整库'}, {status:403});
   try {
     const cookieStore = await cookies()
     const token = cookieStore.get('auth_token')?.value
@@ -18,7 +22,14 @@ export async function POST(req: Request) {
     }
 
     const userId = payload.uid as string
-    const body = await req.json()
+    const body: {
+      tasks?: (Task & {id:number})[]
+      goals?: Goal[]
+      execution_logs?: (ExecutionLog & {id:number})[]
+      habit_templates?: HabitTemplate[]
+      daily_anchors?: DailyAnchor[]
+      goal_comments?: GoalComment[]
+    } = await req.json()
 
     const {
       tasks = [],
@@ -29,7 +40,7 @@ export async function POST(req: Request) {
       goal_comments = []
     } = body
 
-    await prisma.$transaction(async (tx: any) => {
+    await prisma.$transaction(async (tx) => {
       // 1. Wipe existing cloud data for this user to ensure clean handover
       await tx.task.deleteMany({ where: { userId } })
       await tx.dailyAnchor.deleteMany({ where: { userId } })
@@ -40,7 +51,7 @@ export async function POST(req: Request) {
       // 2. Insert Goals (UUIDs can be preserved directly)
       if (goals.length > 0) {
         await tx.goal.createMany({
-          data: goals.map((g: any) => {
+          data: goals.map((g) => {
             const goalEnumMap = ['ACTIVE', 'DONE', 'ARCHIVED'];
             const normalizedStatus = typeof g.status === 'number' ? (goalEnumMap[g.status] || 'ACTIVE') : g.status;
             return {
@@ -62,8 +73,10 @@ export async function POST(req: Request) {
 
       // 3. Insert Goal Comments
       if (goal_comments.length > 0) {
+        const owned = new Set(goals.map(goal => goal.id))
+        if (goal_comments.some(comment => !owned.has(comment.goal_id))) throw Error('未知目标')
         await tx.goalComment.createMany({
-          data: goal_comments.map((gc: any) => ({
+          data: goal_comments.map((gc) => ({
             id: gc.id,
             goal_id: gc.goal_id,
             user_role: gc.user_role,
@@ -76,12 +89,13 @@ export async function POST(req: Request) {
       // 4. Insert Habit Templates (UUIDs preserved)
       if (habit_templates.length > 0) {
         await tx.habitTemplate.createMany({
-          data: habit_templates.map((ht: any) => ({
+          data: habit_templates.map((ht) => ({
             id: ht.id,
             title: ht.title,
             estimated_duration: ht.estimated_duration,
             tags: ht.tags || [],
             frequency_type: ht.frequency_type,
+            schedule: ht.schedule ?? undefined,
             frequency_rule: ht.frequency_rule || [],
             end_type: ht.end_type,
             end_date: ht.end_date,
@@ -100,7 +114,7 @@ export async function POST(req: Request) {
       // 5. Insert Daily Anchors
       if (daily_anchors.length > 0) {
         await tx.dailyAnchor.createMany({
-          data: daily_anchors.map((da: any) => ({
+          data: daily_anchors.map((da) => ({
             date: da.date,
             start_anchor: da.start_anchor ? new Date(da.start_anchor) : null,
             end_anchor: da.end_anchor ? new Date(da.end_anchor) : null,
@@ -118,6 +132,9 @@ export async function POST(req: Request) {
           data: {
             local_id: task.id,
             title: task.title,
+            study: (task.study ?? undefined) as Prisma.InputJsonValue | undefined,
+            is_adjusted: task.is_adjusted,
+            adjustment_reason: task.adjustment_reason,
             est_time: task.est_time,
             act_time: task.act_time,
             status: normalizedStatus,
@@ -146,8 +163,8 @@ export async function POST(req: Request) {
       // 7. Insert Execution Logs using remapped Task IDs
       if (execution_logs.length > 0) {
         const mappedLogs = execution_logs
-          .filter((log: any) => taskIdMap.has(log.taskId))
-          .map((log: any) => ({
+          .filter((log) => taskIdMap.has(log.taskId))
+          .map((log) => ({
             local_id: log.id,
             taskId: taskIdMap.get(log.taskId)!,
             startTime: new Date(log.startTime),

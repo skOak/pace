@@ -23,11 +23,14 @@ export enum TaskStatus {
 
 /** 增量同步队列项 (Sprint 14) */
 export interface SyncQueueItem {
+  operationId?: string;
+  before?: object;
   id?: number;
   table: string;
   action: 'create' | 'update' | 'delete';
   recordId: string | number;
-  payload?: any;
+  owner?: string;
+  payload?: object;
   created_at: string;
 }
 
