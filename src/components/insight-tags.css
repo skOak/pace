@@ -1,0 +1,34 @@
+.insight-color {
+  background-color: var(--tag-day);
+  color: white;
+}
+.dark .insight-color {
+  background-color: var(--tag-night);
+  color: #101626;
+}
+.insight-untagged {
+  background-image: repeating-linear-gradient(130deg, transparent 0 5px, rgb(255 255 255 / 22%) 5px 8px);
+}
+.insight-school {
+  background-image: repeating-linear-gradient(130deg, var(--muted-foreground) 0 2px, var(--border) 2px 5px);
+}
+.insight-block {
+  container-type: inline-size;
+}
+.insight-block .insight-abbr,
+.insight-block .insight-title {
+  display: none;
+}
+@container (min-width: 31px) {
+  .insight-block .insight-abbr {
+    display: block;
+  }
+}
+@container (min-width: 84px) {
+  .insight-block .insight-abbr {
+    display: none;
+  }
+  .insight-block .insight-title {
+    display: block;
+  }
+}

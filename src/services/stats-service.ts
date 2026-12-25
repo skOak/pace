@@ -1,19 +1,15 @@
-import { completedInRange } from '@/lib/flex';
+import { tagStatsFor, withRunningMinutes, type TagStat } from '@/lib/insight-tags';
 import { localDay } from '@/lib/day';
 import { db } from '@/lib/db';
 import { Task, TaskStatus, DailyAnchor } from '@/lib/types';
+import { ExecutionLogService } from './execution-log-service';
+export type { TagStat } from '@/lib/insight-tags';
 
 export interface DayStat {
   date: string;
   status: 'SUCCESS' | 'WARNING' | 'NONE';
   totalTasks: number;
   completedTasks: number;
-}
-
-export interface TagStat {
-  tag: string;
-  efficiency: number; // Avg(act / est)
-  totalTime: number; // Sum(act)
 }
 
 export class StatsService {
@@ -89,27 +85,15 @@ export class StatsService {
   /** 计算标签统计 (聚类与时长分布) */
   static async getTagStats(startDate: string, endDate: string): Promise<TagStat[]> {
     const tasks = await this.getTasksInRange(startDate, endDate);
-    const completed = new Map(completedInRange(tasks).map(t => [t.id, t]));
-    const tagMap: Record<string, { totalEst: number, totalAct: number, totalTime: number }> = {};
+    const logs = await this.getInsightLogs(tasks, false);
+    return tagStatsFor(withRunningMinutes(tasks, logs, Date.now()));
+  }
 
-    tasks.forEach(t => {
-      t.tags.forEach(tag => {
-        if (!tagMap[tag]) tagMap[tag] = { totalEst: 0, totalAct: 0, totalTime: 0 };
-        tagMap[tag].totalTime += t.act_time;
-        
-        if (t.status === TaskStatus.COMPLETED && !t.is_school_done && t.est_time > 0) {
-          const total=completed.get(t.id)??t;
-          tagMap[tag].totalEst += total.est_time;
-          tagMap[tag].totalAct += total.act_time;
-        }
-      });
-    });
-
-    return Object.entries(tagMap).map(([tag, data]) => ({
-      tag,
-      efficiency: data.totalEst > 0 ? data.totalAct / data.totalEst : 0,
-      totalTime: data.totalTime
-    })).sort((a, b) => b.totalTime - a.totalTime);
+  static async getInsightLogs(tasks: Task[], showTimeline: boolean) {
+    const ids = tasks.flatMap((t) =>
+      t.id != null && !t.is_school_done && (showTimeline || t.status === TaskStatus.RUNNING) ? [t.id] : []
+    );
+    return ExecutionLogService.getByTaskIds(ids);
   }
 
   /** 智能偏差修正建议：判断最近3次该标签任务的偏差是否连续超过 20% */

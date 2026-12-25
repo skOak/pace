@@ -6,8 +6,7 @@ import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
 import { localDay } from '@/lib/day';
 import { useState, useEffect } from 'react';
-import { StatsService, DayStat, TagStat } from '@/services/stats-service';
-import { ExecutionLogService } from '@/services/execution-log-service';
+import { StatsService, DayStat } from '@/services/stats-service';
 import { Task, TaskStatus, DailyAnchor, ExecutionLog } from '@/lib/types';
 import { calculateDeviationRatio, formatDuration } from '@/lib/forecast-utils';
 import { ensureDbReady } from '@/lib/db';
@@ -33,7 +32,6 @@ import {
   Activity,
   AlertCircle,
   ArrowDownWideNarrow,
-  BarChart3,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -48,10 +46,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
-  BarChart as RBarChart,
-  Bar,
   CartesianGrid,
-  Cell,
   LineChart,
   Line,
   XAxis,
@@ -60,6 +55,8 @@ import {
   ResponsiveContainer,
   type TooltipValueType,
 } from 'recharts';
+import { TagRanking, TagDot, type TagSelection } from '@/components/InsightTags';
+import { insightMinutes, tagStatsFor, withRunningMinutes } from '@/lib/insight-tags';
 import { DailyTimeline } from '@/components/DailyTimeline';
 
 type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'year';
@@ -77,15 +74,6 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: 'default', label: '默认排列' },
   { value: 'actualTime', label: '实际耗时最长' },
   { value: 'deviation', label: '偏差最大' },
-];
-
-/** 图表统一取设计系统 chart token，保证浅色/深色下都成立 */
-const CHART_COLORS = [
-  'var(--color-chart-1)',
-  'var(--color-chart-2)',
-  'var(--color-chart-3)',
-  'var(--color-chart-4)',
-  'var(--color-chart-5)',
 ];
 
 const TOOLTIP_STYLE = {
@@ -378,9 +366,11 @@ export default function InsightsPage() {
   const {space}=useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [anchors, setAnchors] = useState<DailyAnchor[]>([]);
-  const [tagStats, setTagStats] = useState<TagStat[]>([]);
+  const [selection, selectTag] = useState<TagSelection>(null);
+  const [includeSchool, setIncludeSchool] = useState(false);
   const [dayStats, setDayStats] = useState<DayStat[]>([]);
   const [logs, setLogs] = useState<ExecutionLog[]>([]);
+  const [nowMs, setNowMs] = useState(Date.now);
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState(false);
   const [dateRange, setDateRange] = useState<DateRange>('today');
@@ -388,6 +378,13 @@ export default function InsightsPage() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   useEffect(() => {
+    if (!logs.some((log) => !log.endTime)) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, [logs]);
+
+  useEffect(() => {
+    let cancelled = false;
     const loadData = async () => {
       setLoading(true);
       try {
@@ -411,38 +408,33 @@ export default function InsightsPage() {
         const startStr = localDay(start);
 
         const timeoutPromise = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('数据读取超时')), 12000));
-        const [t, a, ts, ds] = await Promise.race([
+        const [t, a, ds] = await Promise.race([
           Promise.all([
             StatsService.getTasksInRange(startStr, endStr),
             StatsService.getAnchorsInRange(startStr, endStr),
-            StatsService.getTagStats(startStr, endStr),
             StatsService.getDailyStats(startStr, endStr)
           ]),
           timeoutPromise
-        ]) as [Task[], DailyAnchor[], TagStat[], DayStat[]];
+        ]) as [Task[], DailyAnchor[], DayStat[]];
         
+        const fetchedLogs = await StatsService.getInsightLogs(t, dateRange === 'today' || dateRange === 'yesterday');
+        if (cancelled) return;
+        setNowMs(Date.now());
+        setLogs(fetchedLogs);
         setTasks(t);
         setAnchors(a);
-        setTagStats(ts);
         setDayStats(ds);
 
-        if (dateRange === 'today' || dateRange === 'yesterday') {
-           const logTasks = (t as Task[]).filter(task => !!task.id);
-           const taskIds = logTasks.map(task => task.id as number);
-           const fetchedLogs = await ExecutionLogService.getByTaskIds(taskIds);
-           setLogs(fetchedLogs);
-        } else {
-           setLogs([]);
-        }
-
       } catch (error: unknown) {
+        if (cancelled) return;
         console.error('Failed to load insights data', error);
         setDbError(true);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     loadData();
+    return () => { cancelled = true; };
   }, [dateRange, refreshTrigger]);
 
   useStudyUpdates(()=>setRefreshTrigger(v=>v+1));
@@ -479,18 +471,8 @@ export default function InsightsPage() {
         ? '实际用时在预估的 120% 以内，节奏稳定'
         : '实际用时超出预估较多，可以适当放宽估时';
 
-  // Recharts Bar Chart Data (Sorted by duration descending)
-  const barData = tagStats
-    .filter(t => t.totalTime > 0)
-    .sort((a, b) => b.totalTime - a.totalTime)
-    .map(t => ({
-      name: t.tag,
-      value: t.totalTime
-    }));
-
-  const barSummary = barData.length > 0
-    ? `标签投入时长排行：${barData.slice(0, 5).map(item => `${item.name} ${formatDuration(item.value)}`).join('，')}`
-    : '暂无标签数据';
+  const timedTasks = withRunningMinutes(tasks, logs, nowMs);
+  const tagStats = tagStatsFor(timedTasks);
 
   // Recharts Line Chart Data (Anchors)
   const formatHour = (iso?: string) => {
@@ -555,13 +537,13 @@ export default function InsightsPage() {
         title={space?.selected?space.selected.name+'的学习洞察':'学习洞察'}
         subtitle={space?'查看孩子的实际用时、任务完成情况和每一天的学习节奏。':'看看自己在哪里花了时间，下次安排得更从容。'}
         actions={
-          <Tabs value={dateRange} onValueChange={(value) => setDateRange(value as DateRange)}>
+          <Tabs className="min-w-0 max-w-full" value={dateRange} onValueChange={(value) => { selectTag(null); setDateRange(value as DateRange); }}>
             <TabsList
               aria-label="选择统计时间范围"
               className="h-12 max-w-full justify-start overflow-x-auto p-1.5 sm:justify-center"
             >
               {RANGE_TABS.map(option => (
-                <TabsTrigger key={option.value} value={option.value} className="h-full px-3 text-xs sm:text-sm">
+                <TabsTrigger key={option.value} value={option.value} className="h-full px-1.5 text-xs min-[375px]:px-3 sm:text-sm">
                   {option.label}
                 </TabsTrigger>
               ))}
@@ -600,7 +582,7 @@ export default function InsightsPage() {
               </span>
             </span>
           }
-          hint="已完成任务的实际投入与预估对比"
+          hint="已完成任务的在家用时与预估对比"
         />
         <StatCard
           icon={isOverallGood ? Target : Zap}
@@ -634,63 +616,25 @@ export default function InsightsPage() {
       {/* 当日时间轴：单日视图始终渲染，无记录时给出补录入口 */}
       {isSingleDay && (
         <DailyTimeline 
+          nowMs={nowMs}
           logs={logs} 
           tasks={tasks} 
-          tagStats={tagStats} 
+          selection={selection}
+          select={selectTag}
+          readOnly={!!space}
           onDataChanged={() => setRefreshTrigger(v => v + 1)} 
         />
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* 标签时长排行 */}
-        <Card className="min-w-0">
-          <CardHeading
-            icon={BarChart3}
-            iconClass="bg-grape-soft text-grape-strong"
-            title="标签投入时长排行"
-            description="按累计专注时长排序，看看时间流向了哪里。"
-          />
-          <CardContent className="pb-4">
-            {barData.length > 0 ? (
-              <div className="h-[250px] w-full min-w-0" role="img" aria-label={barSummary}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <RBarChart data={barData} layout="vertical" margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="4 4" horizontal={true} vertical={false} stroke="var(--color-border)" />
-                    <XAxis type="number" hide />
-                    <YAxis
-                      type="category"
-                      dataKey="name"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ ...AXIS_TICK, fontSize: 12, fontWeight: 500 }}
-                      width={72}
-                    />
-                    <RechartsTooltip
-                      cursor={{ fill: 'var(--color-muted)', opacity: 0.6 }}
-                      contentStyle={TOOLTIP_STYLE}
-                      labelStyle={TOOLTIP_LABEL_STYLE}
-                      itemStyle={TOOLTIP_ITEM_STYLE}
-                      formatter={(value?: TooltipValueType) => [formatDuration(Number(value)), '投入时长'] as [string, string]}
-                    />
-                    <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={24} isAnimationActive={false}>
-                      {barData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                      ))}
-                    </Bar>
-                  </RBarChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <EmptyState
-                icon={Tags}
-                tone="grape"
-                compact
-                title="暂无标签数据"
-                description="给任务打上标签后，这里会显示各标签的投入时长排行，帮你发现时间流向。"
-              />
-            )}
-          </CardContent>
-        </Card>
+        <TagRanking
+          stats={tagStats}
+          tasks={timedTasks}
+          selection={selection}
+          select={selectTag}
+          includeSchool={includeSchool}
+          setIncludeSchool={setIncludeSchool}
+        />
 
         {/* 能量锚点趋势 */}
         <Card className="min-w-0">
@@ -818,9 +762,9 @@ export default function InsightsPage() {
                   return (
                     <div key={stat.tag} className="p-4 transition-colors hover:bg-muted/40 sm:p-5">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-display text-base font-bold text-foreground">#{stat.tag}</span>
+                        <span className="flex items-center gap-2 break-all font-display text-base font-bold text-foreground"><TagDot tag={stat.tag} />#{stat.tag}</span>
                         <Badge variant="sun" size="sm">
-                          总投入 {formatDuration(stat.totalTime)}
+                          在家 {insightMinutes(stat.totalTime)}
                         </Badge>
                       </div>
 

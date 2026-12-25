@@ -5,55 +5,57 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/app/empty-state';
 import { AlertTriangle, Clock, Pencil, Plus } from 'lucide-react';
-import { Task, ExecutionLog } from '@/lib/types';
-import { formatDuration } from '@/lib/forecast-utils';
+import { type Task, type ExecutionLog, TaskStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { RetroactiveTaskDialog } from './RetroactiveTaskDialog';
 
-/** 用设计系统 chart token 给标签着色，保持与洞察页图表一致 */
-const TAG_COLORS = [
-  'var(--color-chart-1)',
-  'var(--color-chart-2)',
-  'var(--color-chart-3)',
-  'var(--color-chart-4)',
-  'var(--color-chart-5)',
-  'var(--color-accent)',
-  'var(--color-primary-strong)',
-  'var(--color-sun-strong)',
-];
+import { insightMinutes, insightTags, shortTitle } from '@/lib/insight-tags';
+import { TagDot, tagClass, tagStyle, type TagControl } from './InsightTags';
 
-export interface DailyTimelineProps {
+export interface DailyTimelineProps extends TagControl {
   logs: ExecutionLog[];
   tasks: Task[];
-  tagStats?: { tag: string; totalTime: number }[];
+  nowMs: number;
+  readOnly?: boolean;
   onDataChanged?: () => void;
 }
 
 const formatClock = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: DailyTimelineProps) {
-  const [selectedLogId, setSelectedLogId] = useState<number | string | null>(null);
+export function DailyTimeline({
+  logs,
+  tasks,
+  nowMs,
+  selection,
+  select,
+  readOnly = false,
+  onDataChanged,
+}: DailyTimelineProps) {
   const [retroDialogOpen, setRetroDialogOpen] = useState(false);
   const [retroStartTime, setRetroStartTime] = useState<Date>(new Date());
   const [retroEndTime, setRetroEndTime] = useState<Date>(new Date());
 
-  const nowMs = new Date().getTime();
   const HALF_HOUR = 30 * 60 * 1000;
 
-  const timelineBlocks = logs.flatMap(log => {
-    const task = tasks.find(t => t.id === log.taskId);
-    if (!task) return [];
+  const timelineBlocks = logs.flatMap((log) => {
+    const task = tasks.find((t) => t.id === log.taskId);
+    if (!task || task.is_school_done || (!log.endTime && task.status !== TaskStatus.RUNNING)) return [];
     const startMs = new Date(log.startTime).getTime();
     const endMs = log.endTime ? new Date(log.endTime).getTime() : nowMs;
+    if (!(endMs > startMs)) return [];
 
-    return [{
-      log,
-      task,
-      startMs,
-      endMs,
-      durationMs: endMs - startMs
-    }];
+    return [
+      {
+        log,
+        tags: insightTags(task),
+        key: log.id ?? log.taskId + '-' + log.startTime,
+        task,
+        startMs,
+        endMs,
+        durationMs: endMs - startMs,
+      },
+    ];
   });
 
   const hasBlocks = timelineBlocks.length > 0;
@@ -68,13 +70,13 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
     fallbackNow.getFullYear(),
     fallbackNow.getMonth(),
     fallbackNow.getDate(),
-    fallbackNow.getHours() - 1
+    fallbackNow.getHours() - 1,
   ).getTime();
   const fallbackMax = new Date(
     fallbackNow.getFullYear(),
     fallbackNow.getMonth(),
     fallbackNow.getDate(),
-    fallbackNow.getHours() + 1
+    fallbackNow.getHours() + 1,
   ).getTime();
 
   // 时间区间按半小时取整，且保证至少 1 小时，标签与色块使用同一组边界
@@ -86,34 +88,23 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
   // 时间轴的真实边界（用于标签与色块定位，确保两端标签和色块一致）
   const startLabel = formatClock(minTime);
   const endLabel = formatClock(maxTime);
-  const trackTicks = [0, 0.25, 0.5, 0.75, 1].map(ratio => ({
+  const trackTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
     ratio,
     label: formatClock(minTime + ratio * totalTimelineMs),
   }));
 
   // 检查时间重叠
   const isConflict = (block: (typeof timelineBlocks)[number]) => {
-    return timelineBlocks.some(other =>
-      other.log.id !== block.log.id &&
-      block.startMs < other.endMs &&
-      block.endMs > other.startMs
+    return timelineBlocks.some(
+      (other) => other.log.id !== block.log.id && block.startMs < other.endMs && block.endMs > other.startMs,
     );
   };
 
-  const colorIndexFor = (block: (typeof timelineBlocks)[number]) => {
-    let colorIndex = 0;
-    if (block.task.tags?.length > 0) {
-      const tagStatIndex = tagStats.findIndex(ts => ts.tag === block.task.tags[0]);
-      if (tagStatIndex !== -1) colorIndex = tagStatIndex;
-    }
-    return colorIndex;
-  };
-
-  const blockColor = (block: (typeof timelineBlocks)[number]) =>
-    isConflict(block) ? 'var(--color-destructive)' : TAG_COLORS[colorIndexFor(block) % TAG_COLORS.length];
-
-  const toggleSelected = (blockId: number | string) =>
-    setSelectedLogId(prev => (prev === blockId ? null : blockId));
+  type Block = (typeof timelineBlocks)[number];
+  const matches = (block: Block) => !!selection && block.tags.includes(selection.tag);
+  const visibleTag = (block: Block) => (selection && matches(block) ? selection.tag : block.tags[0]);
+  const toggleSelected = (block: Block) =>
+    select(selection?.logId === block.key ? null : { tag: visibleTag(block), logId: block.key });
 
   const openRetroDialog = (start: Date, end: Date) => {
     setRetroStartTime(start);
@@ -121,37 +112,26 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
     setRetroDialogOpen(true);
   };
 
-  const handleBlankClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleBlankClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
-    const percentage = Math.min(1, Math.max(0, clickX / rect.width));
+    const percentage = e.detail === 0 ? 0.5 : Math.min(1, Math.max(0, clickX / rect.width));
     const clickedTimeMs = minTime + percentage * totalTimelineMs;
 
     // Suggest a 30 minute block around the clicked time
     openRetroDialog(new Date(clickedTimeMs - 15 * 60 * 1000), new Date(clickedTimeMs + 15 * 60 * 1000));
   };
 
-  const handleBlankKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault();
-    const now = new Date();
-    openRetroDialog(new Date(now.getTime() - 15 * 60 * 1000), new Date(now.getTime() + 15 * 60 * 1000));
-  };
-
-  const tagLegend = Array.from(
-    new Map(
-      timelineBlocks.map(block => {
-        const tag = block.task.tags?.[0] || '未分类';
-        return [tag, blockColor(block)] as const;
-      })
-    ).entries()
-  );
+  const tagLegend = Array.from(new Set(timelineBlocks.flatMap((b) => b.tags)));
+  const selectedBlocks = timelineBlocks.filter(matches);
+  const detail = selectedBlocks.find((b) => b.key === selection?.logId);
+  const selectedMinutes = selectedBlocks.reduce((n, b) => n + b.durationMs, 0) / 60000;
 
   const sortedBlocks = [...timelineBlocks].sort((a, b) => a.startMs - b.startMs);
 
   return (
     <>
-      <Card className="relative z-10 w-full overflow-visible" onClick={() => setSelectedLogId(null)}>
+      <Card className="relative z-10 w-full overflow-visible">
         <CardHeader className="pb-4">
           <div className="flex items-start gap-2.5">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sun-soft text-sun-strong">
@@ -160,149 +140,114 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
             <div className="min-w-0">
               <CardTitle className="text-base">当日专注时间轴</CardTitle>
               <CardDescription>
-                {startLabel} – {endLabel} 的专注片段排布，点击空白处可快速补录。
+                {startLabel} – {endLabel} · 点击标签查看对应时段。{!readOnly && '点击空白处可补录。'}
               </CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardContent className="overflow-visible">
-          {/* 图例 */}
-          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-primary" aria-hidden="true" />
-              已结束片段
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 animate-pulse rounded-full bg-sun" aria-hidden="true" />
-              进行中
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-destructive" aria-hidden="true" />
-              时间重叠
-            </span>
-            {tagLegend.length > 0 && (
-              <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span className="font-semibold text-foreground/70">标签：</span>
-                {tagLegend.map(([tag, color]) => (
-                  <span key={tag} className="inline-flex items-center gap-1.5">
-                    <span className="size-2 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
-                    <span className="max-w-24 truncate">{tag}</span>
-                  </span>
-                ))}
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="时间轴标签">
+            {tagLegend.map((tag) => {
+              const active = selection?.tag === tag;
+              return (
+                <button
+                  type="button"
+                  key={tag}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold hover:bg-muted',
+                    active ? 'bg-primary-soft ring-1 ring-inset ring-primary' : 'bg-muted/50',
+                  )}
+                  onClick={() => select(active ? null : { tag })}
+                >
+                  <TagDot tag={tag} />
+                  <span className="break-all">{tag}</span>
+                </button>
+              );
+            })}
+            {timelineBlocks.some((b) => !b.log.endTime) && (
+              <span className="inline-flex items-center gap-1 text-xs">
+                <Clock className="size-4 animate-pulse" />
+                进行中
+              </span>
+            )}
+            {timelineBlocks.some(isConflict) && (
+              <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                <AlertTriangle className="size-4" />
+                时间重叠
               </span>
             )}
           </div>
-
-          {/* 时间轴轨道 */}
-          <div className="relative mt-12 mb-2">
-            <div className="absolute -top-7 inset-x-0 flex items-center justify-between text-xs font-semibold tabular-nums text-muted-foreground">
-              <span>{startLabel}</span>
-              <span>{endLabel}</span>
-            </div>
-
+          <div className="relative mt-5 mb-2">
             <div
-              className="group relative h-12 w-full min-w-0 cursor-crosshair rounded-xl bg-muted ring-1 ring-inset ring-border/60 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-              onClick={handleBlankClick}
-              onKeyDown={handleBlankKeyDown}
-              role="button"
-              tabIndex={0}
-              aria-label={`专注时间轴，范围 ${startLabel} 至 ${endLabel}。按回车补录当前时段专注记录。`}
-              title="点击空白处补录记录"
+              role="group"
+              aria-label="在家计时片段"
+              className="relative h-12 w-full min-w-0 rounded-xl bg-muted"
             >
-              {timelineBlocks.map((block, idx) => {
-                const blockId = block.log.id || `idx-${idx}`;
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="absolute inset-0 cursor-crosshair rounded-xl focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label="补录专注片段"
+                  onClick={handleBlankClick}
+                />
+              )}
+              {timelineBlocks.map((block) => {
                 const leftPct = ((block.startMs - minTime) / totalTimelineMs) * 100;
                 const widthPct = (block.durationMs / totalTimelineMs) * 100;
-                const isActive = !block.log.endTime;
-                const isSelected = selectedLogId === blockId;
+                const active = !block.log.endTime;
                 const conflict = isConflict(block);
-                const color = blockColor(block);
-                const durationLabel = formatDuration(block.durationMs / 60000);
-                // 浮层按色块位置对齐，避免贴近边缘时把页面撑出横向滚动
-                const tooltipAlign = leftPct > 60 ? 'right-0' : leftPct < 20 ? 'left-0' : 'left-1/2 -translate-x-1/2';
-
+                const tag = visibleTag(block);
+                const highlighted = matches(block);
+                const selected = selection?.logId === block.key;
                 return (
-                  <div
-                    key={`log-${blockId}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    aria-label={`${block.task.title}，${formatClock(block.startMs)} 至 ${isActive ? '进行中' : formatClock(block.endMs)}，时长 ${durationLabel}${conflict ? '，与其它记录时间重叠' : ''}`}
+                  <button
+                    type="button"
+                    key={block.key}
+                    aria-pressed={highlighted}
+                    aria-label={
+                      block.task.title +
+                      '，' +
+                      tag +
+                      '，' +
+                      formatClock(block.startMs) +
+                      ' 至 ' +
+                      (active ? '进行中' : formatClock(block.endMs)) +
+                      '，' +
+                      insightMinutes(block.durationMs / 60000) +
+                      (conflict ? '，时间重叠' : '')
+                    }
                     className={cn(
-                      'absolute h-full cursor-pointer rounded-md transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
-                      'after:absolute after:inset-y-0 after:-inset-x-1.5 after:content-[\'\']',
-                      isSelected ? 'z-[60]' : 'z-10 hover:z-50',
-                      selectedLogId && !isSelected ? 'opacity-30' : 'opacity-100'
+                      'absolute h-full rounded-md transition-transform hover:z-20 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-foreground',
+                      highlighted && 'z-10 scale-y-110',
+                      selected && 'z-20 scale-y-125',
+                      selection && !highlighted && 'opacity-55',
                     )}
-                    style={{
-                      left: `${Math.max(0, leftPct)}%`,
-                      width: `${Math.min(100 - leftPct, widthPct)}%`,
-                      minWidth: '4px'
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleSelected(blockId);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter' && e.key !== ' ') return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      toggleSelected(blockId);
-                    }}
+                    style={{ left: leftPct + '%', width: widthPct + '%', minWidth: '3px' }}
+                    onClick={() => toggleSelected(block)}
                   >
-                    <div
+                    <span
                       className={cn(
-                        'h-full w-full origin-center rounded-md border border-white/25 shadow-sm transition-transform',
-                        isActive && 'animate-pulse ring-2 ring-sun/40',
-                        isSelected ? 'scale-y-[1.35] ring-2 ring-primary shadow-md' : 'hover:scale-y-110',
-                        conflict && 'border-2 border-destructive'
+                        'insight-block flex h-full items-center justify-center overflow-hidden rounded-md text-xs font-bold shadow-sm',
+                        tagClass(tag),
+                        active && 'motion-safe:animate-pulse',
+                        conflict && 'ring-2 ring-destructive',
+                        selected && !conflict && 'ring-2 ring-foreground ring-offset-1 ring-offset-card',
                       )}
-                      style={{ backgroundColor: color }}
-                    />
-
-                    {/* 选中后的浮层信息 */}
-                    {isSelected && (
-                      <div
-                        className={cn(
-                          'pointer-events-none absolute bottom-[calc(100%+14px)] z-[70] flex max-w-[240px] origin-bottom animate-in fade-in zoom-in-95 flex-col items-center whitespace-nowrap rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-lift',
-                          tooltipAlign
-                        )}
-                      >
-                        <div className="mb-1.5 flex items-center gap-1.5">
-                          <span className="size-2 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
-                          <span className="max-w-[180px] truncate text-xs font-semibold">
-                            {block.task.title}
-                          </span>
-                          {block.task.is_adjusted && (
-                            <Pencil className="size-3 text-muted-foreground" aria-label="该记录经过人工修正" />
-                          )}
-                          {conflict && <AlertTriangle className="size-3 text-destructive" aria-label="时间重叠" />}
-                        </div>
-                        <div className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
-                          <span>{formatClock(block.startMs)}</span>
-                          <span className="text-border">~</span>
-                          {isActive ? (
-                            <span className="animate-pulse font-bold text-sun-strong">进行中</span>
-                          ) : (
-                            <span>{formatClock(block.endMs)}</span>
-                          )}
-                        </div>
-                        <div
-                          className={cn(
-                            'absolute top-full border-[6px] border-transparent border-t-card',
-                            leftPct > 60 ? 'right-4' : leftPct < 20 ? 'left-4' : 'left-1/2 -translate-x-1/2'
-                          )}
-                        />
-                      </div>
-                    )}
-                  </div>
+                      style={tagStyle(tag)}
+                      aria-hidden
+                    >
+                      <span className="insight-abbr truncate">{shortTitle(block.task.title)}</span>
+                      <span className="insight-title truncate px-1">{block.task.title}</span>
+                    </span>
+                  </button>
                 );
               })}
             </div>
 
             {/* 刻度标签：与轴的开始/结束边界一致 */}
             <div className="relative mt-2 h-4" aria-hidden="true">
-              {trackTicks.map(tick => (
+              {trackTicks.map((tick) => (
                 <span
                   key={tick.ratio}
                   className={cn(
@@ -310,7 +255,7 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
                     tick.ratio === 0 && 'translate-x-0',
                     tick.ratio === 1 && '-translate-x-full',
                     tick.ratio === 0.25 && 'hidden sm:inline',
-                    tick.ratio === 0.75 && 'hidden sm:inline'
+                    tick.ratio === 0.75 && 'hidden sm:inline',
                   )}
                   style={{ left: `${tick.ratio * 100}%` }}
                 >
@@ -320,26 +265,57 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
             </div>
           </div>
 
+          {selection && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl bg-muted/70 px-3 text-sm">
+              <TagDot tag={selection.tag} />
+              <div aria-live="polite" className="min-w-0 flex-1 break-words py-2">
+                <strong>{selection.tag}</strong> · {selectedBlocks.length} 段 · 在家{' '}
+                {insightMinutes(selectedMinutes)}
+                {detail && (
+                  <div className="text-xs text-muted-foreground">
+                    {detail.task.title} · {formatClock(detail.startMs)} –{' '}
+                    {detail.log.endTime ? formatClock(detail.endMs) : '进行中'} ·{' '}
+                    {insightMinutes(detail.durationMs / 60000)}
+                  </div>
+                )}
+              </div>
+              <Button
+                type="button"
+                className="min-h-11"
+                size="sm"
+                variant="ghost"
+                onClick={() => select(null)}
+              >
+                显示全部
+              </Button>
+            </div>
+          )}
           {timelineBlocks.length === 0 ? (
             <EmptyState
               icon={Clock}
               tone="sun"
               compact
               title="这个时段还没有专注记录"
-              description="点击时间轴空白处补录，或直接补录一段刚刚完成的专注。"
+              description={
+                readOnly
+                  ? '孩子开始计时后，这里会显示专注记录。'
+                  : '点击时间轴空白处补录，或直接补录一段刚刚完成的专注。'
+              }
               action={
-                <Button
-                  variant="soft"
-                  className="h-11 px-4"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const now = new Date();
-                    openRetroDialog(new Date(now.getTime() - 30 * 60 * 1000), now);
-                  }}
-                >
-                  <Plus aria-hidden="true" />
-                  补录专注
-                </Button>
+                !readOnly && (
+                  <Button
+                    variant="soft"
+                    className="h-11 px-4"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const now = new Date();
+                      openRetroDialog(new Date(now.getTime() - 30 * 60 * 1000), now);
+                    }}
+                  >
+                    <Plus aria-hidden="true" />
+                    补录专注
+                  </Button>
+                )
               }
             />
           ) : (
@@ -351,13 +327,13 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
                 <span className="text-[11px] text-muted-foreground">点击或按回车查看详情</span>
               </div>
               <div className="grid max-h-72 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
-                {sortedBlocks.map((block, idx) => {
-                  const blockId = block.log.id || `idx-${idx}`;
+                {sortedBlocks.map((block) => {
+                  const blockId = block.key;
                   const isActive = !block.log.endTime;
-                  const isSelected = selectedLogId === blockId;
+                  const isSelected = matches(block);
                   const conflict = isConflict(block);
-                  const color = blockColor(block);
-                  const durationLabel = formatDuration(block.durationMs / 60000);
+                  const tag = visibleTag(block);
+                  const durationLabel = insightMinutes(block.durationMs / 60000);
 
                   return (
                     <button
@@ -366,31 +342,40 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
                       aria-pressed={isSelected}
                       onClick={(e) => {
                         e.stopPropagation();
-                        toggleSelected(blockId);
+                        toggleSelected(block);
                       }}
                       className={cn(
                         'flex min-h-11 items-start gap-2.5 rounded-xl border p-3 text-left text-sm shadow-soft transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
                         isSelected
                           ? 'border-primary/30 bg-primary-soft'
                           : 'border-border/70 bg-muted/40 hover:bg-muted/70',
-                        selectedLogId && !isSelected && 'opacity-50',
-                        conflict && !isSelected && 'border-destructive/30 bg-destructive-soft/40'
+                        selection && !isSelected && 'opacity-50',
+                        conflict && !isSelected && 'border-destructive/30 bg-destructive-soft/40',
                       )}
                     >
-                      <span
-                        className="mt-1 size-2.5 shrink-0 rounded-full shadow-sm"
-                        style={{ backgroundColor: color }}
-                        aria-hidden="true"
-                      />
+                      <span className="mt-1 flex">
+                        <TagDot tag={tag} />
+                      </span>
                       <span className="min-w-0 flex-1">
-                        <span className={cn('flex items-center gap-1 truncate font-semibold', isSelected ? 'text-primary-strong' : 'text-foreground')}>
+                        <span
+                          className={cn(
+                            'flex items-center gap-1 truncate font-semibold',
+                            isSelected ? 'text-primary-strong' : 'text-foreground',
+                          )}
+                        >
                           <span className="truncate">{block.task.title}</span>
                           {block.task.is_adjusted && (
                             <Pencil className="size-3 shrink-0 text-muted-foreground" aria-label="人工修正" />
                           )}
-                          {conflict && <AlertTriangle className="size-3.5 shrink-0 text-destructive" aria-label="时间重叠" />}
+                          {conflict && (
+                            <AlertTriangle
+                              className="size-3.5 shrink-0 text-destructive"
+                              aria-label="时间重叠"
+                            />
+                          )}
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                          <span className="break-all">{tag}</span>
                           <span className="font-mono tabular-nums">{formatClock(block.startMs)}</span>
                           <span className="text-border">~</span>
                           {isActive ? (
@@ -398,7 +383,14 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
                           ) : (
                             <span className="font-mono tabular-nums">{formatClock(block.endMs)}</span>
                           )}
-                          <span className={cn('rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums', isSelected ? 'bg-primary/15 text-primary-strong' : 'bg-muted text-muted-foreground')}>
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                              isSelected
+                                ? 'bg-primary/15 text-primary-strong'
+                                : 'bg-muted text-muted-foreground',
+                            )}
+                          >
                             {durationLabel}
                           </span>
                         </span>
@@ -412,7 +404,7 @@ export function DailyTimeline({ logs, tasks, tagStats = [], onDataChanged }: Dai
         </CardContent>
       </Card>
 
-      <RetroactiveTaskDialog 
+      <RetroactiveTaskDialog
         open={retroDialogOpen}
         onOpenChange={setRetroDialogOpen}
         defaultStartTime={retroStartTime}
