@@ -1,5 +1,6 @@
 'use client';
 
+import { LearnerPicker } from './LearnerPicker';
 import Link from 'next/link';
 import { useState } from 'react';
 import { AudioLines, BookOpen, Cloud, Settings } from 'lucide-react';
@@ -10,7 +11,7 @@ import { LoginHandoverDialog } from '@/components/auth/LoginHandoverDialog';
  * 移动端顶部栏：补齐被隐藏的侧边栏入口（设置、指南、云同步）。
  */
 export function MobileTopBar() {
-  const { status } = useAuth();
+  const { status, homeOrigin, space } = useAuth();
   const [loginOpen, setLoginOpen] = useState(false);
 
   return (
@@ -19,9 +20,10 @@ export function MobileTopBar() {
         <span className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary via-grape to-sky text-white shadow-glow">
           <AudioLines className="size-[18px]" aria-hidden="true" />
         </span>
-        <span className="font-display text-lg font-extrabold tracking-tight text-foreground">Pace</span>
+        <span className={space?"sr-only":"font-display text-lg font-extrabold tracking-tight text-foreground"}>Pace</span>
       </Link>
 
+      <LearnerPicker compact/>
       <div className="flex items-center gap-0.5">
         <Link
           href="/guide"
@@ -39,8 +41,8 @@ export function MobileTopBar() {
         </Link>
         {status === 'loggedIn' ? (
           <Link
-            href="/settings"
-            aria-label="账号与云端同步"
+            href={homeOrigin?"/family":"/settings"}
+            aria-label={homeOrigin?"家庭账号":"账号与云端同步"}
             className="flex size-10 items-center justify-center rounded-xl text-mint-strong transition-colors hover:bg-card"
           >
             <Cloud className="size-5" aria-hidden="true" />
@@ -51,7 +53,7 @@ export function MobileTopBar() {
             className="flex h-9 items-center gap-1.5 rounded-full bg-primary-soft px-3 text-xs font-bold text-primary-strong transition-colors hover:bg-primary/15"
           >
             <Cloud className="size-3.5" aria-hidden="true" />
-            云接管
+            {homeOrigin?'家庭登录':'云接管'}
           </button>
         )}
       </div>

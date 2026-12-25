@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MarkdownEditor } from '@/components/ui/markdown-editor';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { TaskService } from '@/services/task-service';
 import { GoalService } from '@/services/goal-service';
 import { Task, TaskStatus, type Goal } from '@/lib/types';
@@ -22,9 +23,11 @@ interface TaskEditorSheetProps {
 }
 
 export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEditorSheetProps) {
+  const {space}=useAuth();
   const [title, setTitle] = useState('');
   const [estTime, setEstTime] = useState('');
   const [isSchoolDone, setIsSchoolDone] = useState(false);
+  const [sign,setSign]=useState(false);
   const [tags, setTags] = useState('');
   const [difficulty, setDifficulty] = useState<number>(0);
   const [confidence, setConfidence] = useState<boolean | undefined>(undefined);
@@ -37,6 +40,7 @@ export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEdito
       setTitle(task.title || '');
       setEstTime(String(task.est_time || 0));
       setIsSchoolDone(task.is_school_done || false);
+      setSign(!!task.study?.sign);
       setTags(task.tags ? task.tags.join(', ') : '');
       setDifficulty(task.difficulty || 0);
       setConfidence(task.confidence);
@@ -56,6 +60,7 @@ export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEdito
     try {
       await TaskService.update(task.id, {
         title: title.trim(),
+        study:{...task.study,sign},
         est_time: isSchoolDone ? 0 : (parseInt(estTime, 10) || 0),
         is_school_done: isSchoolDone,
         tags: tags.split(/[,，\s;；]+/).map(t => t.trim()).filter(Boolean),
@@ -75,7 +80,7 @@ export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEdito
 
   if (!task) return null;
 
-  const statusLocked = task.status !== TaskStatus.PENDING;
+  const statusLocked = !!space || task.status !== TaskStatus.PENDING;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -119,6 +124,7 @@ export function TaskEditorSheet({ task, open, onOpenChange, onSaved }: TaskEdito
             <Input id="editor-title" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
 
+          <label className="flex min-h-11 items-center gap-3 font-semibold"><input className="size-5 accent-primary" type="checkbox" checked={sign} onChange={e=>setSign(e.target.checked)}/>完成后请家长签字</label>
           <div
             className={cn(
               'flex items-start gap-3 rounded-xl border p-3',

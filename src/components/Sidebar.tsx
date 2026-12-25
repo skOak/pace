@@ -1,11 +1,13 @@
 'use client';
 
+import { localDay } from '@/lib/day';
+import { LearnerPicker } from './LearnerPicker';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  Home, Inbox, Settings, PieChart, Repeat, Target, BookOpen, Shield,
+  Timer, Users, Home, Inbox, Settings, PieChart, Repeat, Target, BookOpen, Shield,
   Cloud, WifiOff, LogOut, RefreshCw, MessageSquarePlus, AudioLines,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -25,6 +27,7 @@ type NavItem = { name: string; href: string; icon: LucideIcon; tone: Tone };
 
 const mainNav: NavItem[] = [
   { name: '今天', href: '/', icon: Home, tone: 'primary' as const },
+  { name: '书桌', href: '/desk', icon: Timer, tone: 'primary' },
   { name: '收集箱', href: '/inbox', icon: Inbox, tone: 'coral' as const },
   { name: '目标', href: '/goals', icon: Target, tone: 'grape' as const },
   { name: '习惯', href: '/habits', icon: Repeat, tone: 'mint' as const },
@@ -32,13 +35,14 @@ const mainNav: NavItem[] = [
 ];
 
 const secondaryNav: NavItem[] = [
+  { name: '家庭', href: '/family', icon: Users, tone: 'mint' },
   { name: '设置', href: '/settings', icon: Settings, tone: 'slate' as const },
   { name: '指南', href: '/guide', icon: BookOpen, tone: 'sky' as const },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { status, user, logout } = useAuth();
+  const { status, user, logout, homeOrigin, space } = useAuth();
   const [loginOpen, setLoginOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [completedRatio, setCompletedRatio] = useState(0);
@@ -85,8 +89,9 @@ export function Sidebar() {
     let mounted = true;
     const fetchProgress = async () => {
       try {
-        const today = new Date().toISOString().slice(0, 10);
-        const allTasks = await TaskService.getByDate(today);
+        if(space&&!space.selected)return;
+        const today = localDay();
+        const allTasks = (await TaskService.getByDate(today)).filter(t=> t.status!==TaskStatus.DRAFT && t.status!==TaskStatus.EXPIRED);
         if (!mounted) return;
 
         const completed = allTasks.filter(t => t.status === TaskStatus.COMPLETED).length;
@@ -107,6 +112,7 @@ export function Sidebar() {
   }, []);
 
   const handleLogout = async () => {
+    if (homeOrigin) return logout();
     if (status === 'loggedIn') {
       try {
         const [tasks, execution_logs, daily_anchors, habit_templates, goals, goal_comments] = await Promise.all([
@@ -202,7 +208,7 @@ export function Sidebar() {
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold text-foreground">{displayName}</p>
+            <p className="truncate text-sm font-bold text-foreground">{displayName}{space?' · 家长':''}</p>
             {status === 'loggedIn' ? (
               syncQueueCount === 0 ? (
                 <p className="flex items-center gap-1 text-[11px] font-medium text-mint-strong">
@@ -219,7 +225,7 @@ export function Sidebar() {
               )
             ) : (
               <p className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                <WifiOff className="size-3" aria-hidden="true" /> 纯离线模式
+                <WifiOff className="size-3" aria-hidden="true" /> {homeOrigin?'访客书桌':'纯离线模式'}
               </p>
             )}
           </div>
@@ -227,8 +233,8 @@ export function Sidebar() {
             <button
               onClick={() => setLogoutConfirmOpen(true)}
               className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive"
-              title="注销账号"
-              aria-label="注销账号"
+              title={homeOrigin?"退出登录":"注销账号"}
+              aria-label={homeOrigin?"退出登录":"注销账号"}
             >
               <LogOut className="size-3.5" />
             </button>
@@ -237,12 +243,13 @@ export function Sidebar() {
               onClick={() => setLoginOpen(true)}
               className="rounded-full bg-primary-soft px-2.5 py-1 text-[11px] font-bold text-primary-strong transition-colors hover:bg-primary/15"
             >
-              云接管
+              {homeOrigin?'家庭登录':'云接管'}
             </button>
           )}
         </div>
       </div>
 
+      <LearnerPicker/>
       {/* Today progress */}
       <div className="mx-4 mt-3">
         <div className="relative overflow-hidden rounded-[20px] bg-gradient-to-br from-primary-soft via-card to-sky-soft/70 p-3.5 ring-1 ring-border/60">
@@ -315,9 +322,9 @@ export function Sidebar() {
       <ConfirmDialog
         open={logoutConfirmOpen}
         onOpenChange={setLogoutConfirmOpen}
-        title="确认注销？"
-        description="注销账号将会清空当前本地的所有已同步离线缓存并退回纯离线模式，确认退出？"
-        confirmText="注销并清空"
+        title={homeOrigin?"退出家庭账号？":"确认注销？"}
+        description={homeOrigin?"回到访客书桌。未同步的修改保留在此设备，下次登录同一账号后继续同步。":"注销账号将会清空当前本地的所有已同步离线缓存并退回纯离线模式，确认退出？"}
+        confirmText={homeOrigin?"退出登录":"注销并清空"}
         isDestructive={true}
         onConfirm={handleLogout}
       />

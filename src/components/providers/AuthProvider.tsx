@@ -1,6 +1,8 @@
 'use client'
 
 import React, { createContext, useContext, useEffect, useState } from 'react'
+import { HomeProvider } from './HomeProvider'
+import { SyncService } from '@/lib/sync-service'
 import { SettingsService } from '@/services/settings-service'
 
 export type AuthStatus = 'loading' | 'anonymous' | 'loggedIn'
@@ -14,16 +16,24 @@ export type User = {
   level: string
 }
 
+export type Learner = { childId: string; name: string; username?: string }
+export type StudySpace = {selected?:Learner; learners:Learner[]; select:(childId:string)=>Promise<void>}
 type AuthContextType = {
+  space?: StudySpace
+  homeOrigin?: string
   status: AuthStatus
   user: User | null
   refreshAuth: () => Promise<void>
   logout: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined)
+export const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function AuthProvider({ children,homeOrigin }: { children:React.ReactNode; homeOrigin?:string|null }) {
+  return homeOrigin ? <HomeProvider origin={homeOrigin}>{children}</HomeProvider> : <PublicProvider>{children}</PublicProvider>
+}
+
+function PublicProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [user, setUser] = useState<User | null>(null)
 
@@ -33,8 +43,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json()
         if (data.user) {
-          setUser(data.user)
-          setStatus('loggedIn')
+          SyncService.setAccount(data.user.uid)
+
           
           // Silent tracking for admin activity stats
           fetch('/api/track/active', { method: 'POST' }).catch(() => {});
@@ -49,7 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             // If Dexie is empty (e.g. just logged in or new device), pull from cloud
             const { db } = await import('@/lib/db');
-            const { SyncService } = await import('@/lib/sync-service');
+
             const taskCount = await db.tasks.count();
             if (taskCount === 0) {
               const pullRes = await fetch('/api/sync/pull-all');
@@ -77,18 +87,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.error('Downward profile or data sync failed', e)
           }
 
+          setUser(data.user)
+          setStatus('loggedIn')
           return
         }
       }
+      SyncService.setAccount(null)
       setUser(null)
       setStatus('anonymous')
-    } catch (e) {
+    } catch {
+      SyncService.setAccount(null)
       setUser(null)
       setStatus('anonymous')
     }
   }
 
   const logout = async () => {
+    SyncService.setAccount(null)
     await fetch('/api/auth/logout', { method: 'POST' })
     setUser(null)
     setStatus('anonymous')
@@ -96,7 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   useEffect(() => {
-    import('@/lib/sync-service').then(m => m.SyncService.bootstrapSyncHooks());
+    SyncService.bootstrapSyncHooks();
     refreshAuth()
   }, [])
 

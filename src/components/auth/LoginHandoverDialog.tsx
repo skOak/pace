@@ -1,5 +1,6 @@
 'use client'
 
+import { HomeLoginDialog } from './HomeAccount'
 import React, { useState, useRef } from 'react'
 import { Turnstile, type TurnstileInstance } from '@marsidev/react-turnstile'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
@@ -13,6 +14,11 @@ import { ALLOWED_EMAIL_DOMAINS } from '@/lib/constants'
 import { Cloud, AlertTriangle, CheckCircle2, Lightbulb, ShieldAlert, ArrowRight } from 'lucide-react'
 
 export function LoginHandoverDialog({ open, onOpenChange }: { open: boolean, onOpenChange: (o: boolean) => void }) {
+  const {homeOrigin}=useAuth()
+  return homeOrigin ? <HomeLoginDialog open={open} onOpenChange={onOpenChange}/> : <PublicLogin open={open} onOpenChange={onOpenChange}/>
+}
+
+function PublicLogin({ open, onOpenChange }: { open: boolean, onOpenChange: (o: boolean) => void }) {
   const { refreshAuth } = useAuth()
   const [emailPrefix, setEmailPrefix] = useState('')
   const [emailDomain, setEmailDomain] = useState(ALLOWED_EMAIL_DOMAINS[0])
