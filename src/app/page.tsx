@@ -1,5 +1,12 @@
 'use client';
+import { FlexPlanner } from '@/components/FlexPlanner';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
+import Link from 'next/link';
+import {readClock, reconcileClock} from '@/services/study-service';
+import {forecast, type StudyClock} from '@/lib/study-clock';
+import { Timer, Users } from 'lucide-react';
+import { localDay } from '@/lib/day';
 import { useState, useEffect, useCallback } from 'react';
 import { TaskService } from '@/services/task-service';
 import { TaskExecutionService } from '@/services/task-execution-service';
@@ -15,7 +22,8 @@ import { DbErrorScreen } from '@/components/DbErrorScreen';
 import { AddTaskDialog } from '@/components/AddTaskDialog';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { TaskFeedbackDialog } from '@/components/TaskFeedbackDialog';
-import { TaskReopenDialog } from '@/components/TaskReopenDialog';
+import { TaskActionDialog, TaskHistory, UpcomingTasks } from '@/components/TaskActions';
+import { canPostpone, practiceNote } from '@/lib/task-actions';
 import { LiveTimer } from '@/components/LiveTimer';
 import { TaskDetailWorkbench } from '@/components/TaskDetailWorkbench';
 import { Button } from '@/components/ui/button';
@@ -38,6 +46,7 @@ import {
 } from 'lucide-react';
 
 export default function TodayPage() {
+  const [deskClock,setDeskClock]=useState<StudyClock>();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState(false);
@@ -55,7 +64,7 @@ export default function TodayPage() {
   const [showCompleted, setShowCompleted] = useState(true);
 
   const [feedbackTask, setFeedbackTask] = useState<Task | null>(null);
-  const [reopenTask, setReopenTask] = useState<Task | null>(null);
+  const [postpone, setPostpone] = useState<Task | null>(null);
   const [ghostTask, setGhostTask] = useState<Task | null>(null);
 
   useEffect(() => {
@@ -81,6 +90,7 @@ export default function TodayPage() {
       );
 
       const fetchData = async () => {
+        await reconcileClock();
         await TaskService.expireOverdueTasks();
         await HabitService.bootstrapSync();
 
@@ -91,8 +101,8 @@ export default function TodayPage() {
         const ghosts = await TaskExecutionService.suspendGhostTimers();
         const detectedGhost = ghosts.length > 0 ? ghosts[0] : null;
 
-        const today = new Date().toISOString().slice(0, 10);
-        const allTasks = await TaskService.getByDate(today);
+        const today = localDay();
+        const {tasks:allTasks,previousMinutes} = await TaskService.dayPlan(today);
         const anchor = await DailyAnchorService.get(today);
 
         const taskIds = allTasks.map(t => t.id as number);
@@ -107,27 +117,29 @@ export default function TodayPage() {
           }
         }
 
-        return { allTasks, anchor, activeStartTime, fetchedLogs, detectedGhost };
+        return { allTasks, anchor, activeStartTime, previousMinutes, detectedGhost };
       };
 
-      const { allTasks, anchor, activeStartTime, detectedGhost } = await Promise.race([
+      const { allTasks, anchor, activeStartTime, previousMinutes, detectedGhost } = await Promise.race([
         fetchData(),
         timeoutPromise,
       ]) as {
         allTasks: Task[];
+        previousMinutes: number;
         anchor: DailyAnchor | null;
         activeStartTime: number | null;
         detectedGhost: Task | null;
       };
 
       setTasks(allTasks);
+      setDeskClock(await readClock());
       if (detectedGhost && !ghostTask) {
         setGhostTask(detectedGhost);
       }
       setStartAnchor(anchor?.start_anchor ? formatTime(new Date(anchor.start_anchor)) : null);
       setStartAnchorDate(anchor?.start_anchor ? new Date(anchor.start_anchor) : null);
       setEndAnchor(anchor?.end_anchor ? formatTime(new Date(anchor.end_anchor)) : null);
-      setTotalActTime(allTasks.reduce((sum: number, t: Task) => t.is_school_done ? sum : sum + t.act_time, 0));
+      setTotalActTime(previousMinutes + allTasks.reduce((sum: number, t: Task) => t.is_school_done ? sum : sum + t.act_time, 0));
       setActiveRunningStartTime(activeStartTime);
 
       setSelectedTask(prev => {
@@ -144,10 +156,14 @@ export default function TodayPage() {
   }, [ghostTask]);
 
   useEffect(() => {
+    let loadedDay=localDay();
+    let late=new Date().getHours()>=22;
     const timer = setInterval(() => {
       const now = new Date();
       setCurrentTime(now);
-      if (now.getHours() === 22 && now.getMinutes() === 0 && now.getSeconds() === 0) {
+      if (localDay(now)!==loadedDay || (now.getHours()>=22)!==late) {
+        loadedDay=localDay(now);
+        late=now.getHours()>=22;
         loadTasks();
       }
     }, 1000);
@@ -216,21 +232,14 @@ export default function TodayPage() {
     }
   };
 
-  const handleConfirmReopen = async (reason: string) => {
-    if (reopenTask && reopenTask.id) {
-      const existingComments = reopenTask.comments ? `${reopenTask.comments}\n` : '';
-      const newComment = `[重开原因]: ${reason}`;
-      await TaskService.update(reopenTask.id, { comments: existingComments + newComment, status: TaskStatus.PENDING });
-      loadTasks();
-      setReopenTask(null);
-      setSelectedTask(null);
-    }
-  };
-
   useEffect(() => {
     loadTasks();
+    const refresh=()=>void loadTasks();
+    window.addEventListener('pace_clock_boundary',refresh);
+    return ()=>window.removeEventListener('pace_clock_boundary',refresh);
   }, [loadTasks]);
 
+  useStudyUpdates(loadTasks);
   if (dbError) {
     return <DbErrorScreen />;
   }
@@ -262,9 +271,13 @@ export default function TodayPage() {
   const pendingTasks = tasks.filter((t) => t.status === TaskStatus.PENDING || t.status === TaskStatus.PAUSED);
   const completedTasks = tasks.filter((t) => t.status === TaskStatus.COMPLETED);
 
-  const expectedFinishTime = formatTime(calculateForecastTime(tasks, currentTime, activeRunningStartTime), currentTime);
-
   const elapsedSeconds = activeRunningStartTime ? (currentTime.getTime() - activeRunningStartTime) / 1000 : 0;
+  const expectedFinishTime = formatTime(
+    deskClock && deskClock.date===localDay(currentTime) && (!runningTasks.length || runningTasks[0].id===deskClock.taskId)
+      ? forecast(tasks,deskClock,currentTime.getTime(),elapsedSeconds*1000).end
+      : calculateForecastTime(tasks,currentTime,activeRunningStartTime),
+    currentTime
+  );
   const displayTotalTime = (totalActTime * 60 + elapsedSeconds) / 60;
 
   const isAllCompleted = tasks.length > 0 && pendingTasks.length === 0 && runningTasks.length === 0;
@@ -328,7 +341,7 @@ export default function TodayPage() {
     <>
       <div className="mx-auto w-full max-w-[1040px] space-y-6 pb-28 md:space-y-7 md:pb-12">
         {/* 问候区 */}
-        <header className="animate-rise flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <header className="animate-rise flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-1 shadow-soft ring-1 ring-border/70">
@@ -347,7 +360,9 @@ export default function TodayPage() {
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Link className="inline-flex h-11 items-center gap-2 rounded-2xl bg-primary px-4 font-bold text-white" href="/desk"><Timer size={18}/>进入书桌</Link>
+            <Link className="inline-flex h-11 items-center gap-2 rounded-2xl bg-card px-3 font-semibold shadow-soft md:hidden" href="/family"><Users size={18}/>家庭</Link>
             {tasks.length > 0 && !hasManualStart && (
               <Button
                 variant="destructive-soft"
@@ -572,6 +587,9 @@ export default function TodayPage() {
           )}
         </div>
 
+        <FlexPlanner onChange={loadTasks}/>
+        <div className="flex justify-end"><TaskHistory onSaved={loadTasks}/></div>
+        <UpcomingTasks />
         {/* 数据概览 */}
         <div className="animate-rise grid grid-cols-2 gap-3 md:grid-cols-4">
           <StatCard
@@ -626,7 +644,7 @@ export default function TodayPage() {
               </span>
               <div>
                 <p className="text-sm font-bold text-sun-strong">已经 22:00 啦，该休息了</p>
-                <p className="mt-0.5 text-xs text-sun-strong/80">未完成的任务会在明早自动过期，不追债、不滚雪球。</p>
+                <p className="mt-0.5 text-xs text-sun-strong/80">仍在期限内的弹性任务会放回计划，其他未完成任务会过期。</p>
               </div>
             </div>
           ) : (
@@ -658,10 +676,12 @@ export default function TodayPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <h3 className="min-w-0 truncate font-semibold text-foreground">{task.title}</h3>
+                        {task.study?.extraOf != null && <Badge variant="primary" size="sm">额外练习</Badge>}
                         {isSparkTask && <Zap className="size-4 shrink-0 fill-sun text-sun" aria-label="闪电时段" />}
                         {renderDifficulty(task.difficulty)}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-muted-foreground">
+                        {task.study?.extraOf == null && practiceNote(task)}
                         {task.tags.slice(0, 3).map(tag => (
                           <Badge key={tag} variant="neutral" size="sm" className="rounded-full">#{tag}</Badge>
                         ))}
@@ -725,7 +745,8 @@ export default function TodayPage() {
                           <DropdownMenuItem onClick={() => { handleStartTask(task); }}>
                             <PlayCircle className="size-4" aria-hidden="true" /> {task.status === TaskStatus.PAUSED ? '继续专注' : '开始专注'}
                           </DropdownMenuItem>
-                          {task.act_time === 0 && (
+                          {canPostpone(task) && <DropdownMenuItem onClick={()=>setPostpone(task)}>改天继续</DropdownMenuItem>}
+                          {!task.study?.period && task.act_time === 0 && (
                             <DropdownMenuItem variant="destructive" onClick={() => setTaskToDelete(task)}>
                               <Trash2 className="size-4" aria-hidden="true" /> 删除任务
                             </DropdownMenuItem>
@@ -786,6 +807,7 @@ export default function TodayPage() {
                           {task.title}
                         </p>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {task.study?.extraOf != null && <Badge variant="primary" size="sm">额外练习</Badge>}
                           {task.is_school_done ? (
                             <Badge variant="neutral" size="sm" className="rounded-full">校内完成</Badge>
                           ) : (
@@ -903,7 +925,7 @@ export default function TodayPage() {
         cancelText="取消"
         isDestructive={true}
         onConfirm={async () => {
-          const today = new Date().toISOString().slice(0, 10);
+          const today = localDay();
           await DataService.clearTodayData(today);
           await loadTasks();
         }}
@@ -919,10 +941,6 @@ export default function TodayPage() {
           }
         }}
         onDataChanged={loadTasks}
-        onRequestReopen={(t) => {
-          setReopenTask(t);
-          setSelectedTask(null);
-        }}
         onRequestComplete={(t) => {
           setFeedbackTask(t);
           setSelectedTask(null);
@@ -935,12 +953,7 @@ export default function TodayPage() {
         onOpenChange={(open) => !open && setFeedbackTask(null)}
         onConfirm={handleConfirmFeedback}
       />
-      <TaskReopenDialog
-        task={reopenTask}
-        open={!!reopenTask}
-        onOpenChange={(open) => !open && setReopenTask(null)}
-        onConfirm={handleConfirmReopen}
-      />
+      {postpone && <TaskActionDialog task={postpone} kind="later" close={()=>setPostpone(null)} onSaved={loadTasks}/>}
       <GhostTimerDialog
         task={ghostTask}
         open={!!ghostTask}

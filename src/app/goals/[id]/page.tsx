@@ -1,6 +1,8 @@
 'use client';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
-import { useEffect, useState, use, type ComponentProps, type ReactNode } from 'react';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useCallback, useEffect, useState, use, type ComponentProps, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   type LucideIcon,
@@ -52,6 +54,7 @@ const SESSION_STATUS: Record<string, { label: string; variant: BadgeVariant }> =
   RUNNING: { label: '进行中', variant: 'primary' },
   PAUSED: { label: '已暂停', variant: 'sun' },
   COMPLETED: { label: '已完成', variant: 'mint' },
+  DEFERRED: { label: '已另行安排', variant: 'neutral' },
   EXPIRED: { label: '已过期', variant: 'destructive' },
   DRAFT: { label: '草稿', variant: 'neutral' },
 };
@@ -121,16 +124,18 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
 
   const [loading, setLoading] = useState(true);
   const [newComment, setNewComment] = useState('');
-  const [userRole, setUserRole] = useState<'child' | 'parent'>('child');
+  const {space,homeOrigin}=useAuth();
+  const [manualRole, setUserRole] = useState<'child' | 'parent'>('child');
+  const userRole=homeOrigin?(space?'parent':'child'):manualRole;
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isSessionDialogOpen, setIsSessionDialogOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      if (!goal) setLoading(true);
       const fetchedGoal = await GoalService.getById(goalId);
+      if (!fetchedGoal) setGoal(null);
       if (fetchedGoal) {
         setGoal(fetchedGoal);
         const [time, sess, comms] = await Promise.all([
@@ -139,7 +144,7 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
           GoalService.getComments(goalId),
         ]);
         setProgressTime(time);
-        const sortedSessions = sess.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        const sortedSessions = sess.sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
         setSessions(sortedSessions);
         setComments(comms);
 
@@ -153,11 +158,12 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchData();
   }, [goalId]);
+
+  useStudyUpdates(fetchData);
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
 
   const handlePostComment = async () => {
     if (!newComment.trim()) return;
@@ -567,7 +573,7 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
                           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
                               <CalendarDays className="size-3" aria-hidden="true" />
-                              {formatSessionDate(session.created_at)}
+                              {session.study?.continuation ? session.date : formatSessionDate(session.created_at)}
                             </span>
                             <span className="inline-flex items-center gap-1">
                               <Clock className="size-3" aria-hidden="true" />
@@ -647,7 +653,7 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
 
             <div className="-mx-5 -mb-4 mt-4 space-y-2.5 rounded-b-[22px] border-t border-border/70 bg-muted/30 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div role="group" aria-label="留言身份" className="inline-flex rounded-xl bg-muted p-1">
+                {homeOrigin?<span className="text-sm font-bold text-primary-strong">{space?'家长点评':'记录进度'}</span>:                 <div role="group" aria-label="留言身份" className="inline-flex rounded-xl bg-muted p-1">
                   <button
                     type="button"
                     aria-pressed={userRole === 'child'}
@@ -676,7 +682,7 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
                     <Users className="size-3.5" aria-hidden="true" />
                     家长点评
                   </button>
-                </div>
+                </div>}
                 <span className="hidden text-[10px] font-medium text-muted-foreground sm:inline">
                   ⌘ / Ctrl + Enter 发送
                 </span>

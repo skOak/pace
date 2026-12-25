@@ -1,5 +1,8 @@
 'use client';
 
+import { TaskActions } from './TaskActions';
+import { actionName } from '@/lib/task-actions';
+import { localDay } from '@/lib/day';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -9,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ProgressRing } from '@/components/ui/progress-ring';
 import { Task, TaskStatus } from '@/lib/types';
 import { TaskService } from '@/services/task-service';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { TaskExecutionService } from '@/services/task-execution-service';
 import { ExecutionLogService } from '@/services/execution-log-service';
 import { LiveTimer } from '@/components/LiveTimer';
@@ -18,7 +22,7 @@ import { TaskEditorSheet } from '@/components/TaskEditorSheet';
 import { RetroactiveTimeEditorDialog } from '@/components/RetroactiveTimeEditorDialog';
 import {
   PenLine, PlayCircle, PauseCircle, CheckCircle2, Target, Maximize2,
-  Star, ThumbsUp, Brain, BookOpen, RotateCcw, Sparkles, Timer, CheckCheck, Moon,
+  Star, ThumbsUp, Brain, BookOpen, Sparkles, Timer, CheckCheck, Moon,
 } from 'lucide-react';
 import { formatDuration } from '@/lib/forecast-utils';
 import { GoalService } from '@/services/goal-service';
@@ -30,11 +34,11 @@ interface TaskDetailWorkbenchProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDataChanged: () => void;
-  onRequestReopen?: (task: Task) => void;
   onRequestComplete?: (task: Task) => void;
 }
 
-export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, onRequestReopen, onRequestComplete }: TaskDetailWorkbenchProps) {
+export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, onRequestComplete }: TaskDetailWorkbenchProps) {
+  const {space}=useAuth();
   const [editorOpen, setEditorOpen] = useState(false);
   const [retroEditorOpen, setRetroEditorOpen] = useState(false);
   const [comments, setComments] = useState('');
@@ -89,7 +93,7 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
       onDataChanged();
       return;
     }
-    const allTasks = await TaskService.getByDate(new Date().toISOString().slice(0, 10));
+    const allTasks = await TaskService.getByDate(localDay());
     const running = allTasks.find(t => t.status === TaskStatus.RUNNING);
 
     if (running && running.id !== task.id) {
@@ -126,6 +130,7 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
   const totalMinutes = task.act_time + liveElapsedMin;
   const progress = task.est_time > 0 ? Math.min(100, (totalMinutes / task.est_time) * 100) : 0;
   const isOvertime = task.est_time > 0 && totalMinutes > task.est_time;
+  const mayEdit=!space||([TaskStatus.DRAFT,TaskStatus.PENDING,TaskStatus.PAUSED].includes(task.status)&&!task.study?.request);
   const isRunning = task.status === TaskStatus.RUNNING;
 
   const statusMeta: Record<string, { label: string; variant: 'primary' | 'mint' | 'sun' | 'neutral' | 'destructive' }> = {
@@ -133,6 +138,7 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
     [TaskStatus.PAUSED]: { label: '已暂停', variant: 'sun' },
     [TaskStatus.PENDING]: { label: '待开始', variant: 'neutral' },
     [TaskStatus.COMPLETED]: { label: '已完成', variant: 'mint' },
+    [TaskStatus.DEFERRED]: { label: task.study?.period ? '已放回' : '已另行安排', variant: 'neutral' },
     [TaskStatus.EXPIRED]: { label: '已过期', variant: 'destructive' },
     [TaskStatus.DRAFT]: { label: '草稿', variant: 'neutral' },
   };
@@ -159,6 +165,7 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                     {meta.label}
                   </Badge>
                   {task.is_school_done && <Badge variant="neutral" size="lg" className="rounded-full">校内完成</Badge>}
+                  {task.study?.extraOf != null && <Badge variant="primary" size="lg" className="rounded-full">额外练习</Badge>}
                   {task.is_adjusted && <Badge variant="sky" size="lg" className="rounded-full">已修正</Badge>}
                 </div>
 
@@ -226,7 +233,8 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                 )}
 
                 <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
-                  {(task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING || task.status === TaskStatus.PAUSED) && (
+                  {task.date > localDay() && <p className="text-muted-foreground">已安排在 {task.date} 继续</p>}
+                  {!space && task.date === localDay() && (task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING || task.status === TaskStatus.PAUSED) && (
                     <>
                       <Button
                         size="lg"
@@ -260,11 +268,6 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                         <CheckCheck className="size-5" aria-hidden="true" />
                         任务已完成，做得好！
                       </div>
-                      {onRequestReopen && (
-                        <Button variant="ghost" size="sm" onClick={() => onRequestReopen(task)} className="w-full text-muted-foreground">
-                          <RotateCcw className="size-3.5" aria-hidden="true" /> 重新开启任务
-                        </Button>
-                      )}
                     </div>
                   )}
                   {task.status === TaskStatus.EXPIRED && (
@@ -274,6 +277,19 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                   )}
                 </div>
 
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  <TaskActions task={task} onSaved={() => {onOpenChange(false); onDataChanged();}} />
+                </div>
+                {!!task.study?.actions?.length && (
+                  <details className="mt-3 rounded-2xl bg-card/80 p-3 text-left text-sm">
+                    <summary className="cursor-pointer font-semibold">操作记录 · {task.study.actions.length}</summary>
+                    {task.study.actions.map((item,i)=><p key={i} className="mt-2 break-words text-muted-foreground">
+                      {new Date(item.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · {item.by==='parent'?'家长':'孩子'}{actionName[item.kind]}
+                      {item.to && item.to!==item.from?' · '+item.to:''}{item.reason?' · '+item.reason:''}
+                      {item.signed?' · 原记录已签字':''}{item.rewarded?' · 已奖励':''}
+                    </p>)}
+                  </details>
+                )}
                 {goal && (
                   <div className="mt-6 w-full rounded-2xl bg-card/80 p-3 text-left ring-1 ring-border/70">
                     <div className="flex items-center justify-between gap-3">
@@ -309,11 +325,11 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                   任务资料
                 </div>
                 <div className="flex items-center gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => setRetroEditorOpen(true)} className="rounded-full">
+                  <Button variant="ghost" size="sm" disabled={!!space || task.date !== localDay() || task.status===TaskStatus.DEFERRED} onClick={() => setRetroEditorOpen(true)} className="rounded-full">
                     <Timer className="size-3.5" aria-hidden="true" />
                     <span className="max-sm:sr-only">修正时间</span>
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)} className="rounded-full">
+                  <Button variant="ghost" size="sm" disabled={!mayEdit} onClick={() => setEditorOpen(true)} className="rounded-full">
                     <PenLine className="size-3.5" aria-hidden="true" />
                     <span className="max-sm:sr-only">编辑</span>
                   </Button>
@@ -341,7 +357,7 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                         <PenLine className="size-5" aria-hidden="true" />
                       </span>
                       <p className="mt-3 text-sm font-medium text-muted-foreground">还没有任务指引</p>
-                      <Button variant="link" onClick={() => setEditorOpen(true)} className="mt-1 h-auto p-0 font-semibold">
+                      <Button variant="link" disabled={!mayEdit} onClick={() => setEditorOpen(true)} className="mt-1 h-auto p-0 font-semibold">
                         补充一段说明或视频链接
                       </Button>
                     </div>
@@ -356,10 +372,10 @@ export function TaskDetailWorkbench({ task, open, onOpenChange, onDataChanged, o
                   <div className="relative">
                     <Textarea
                       placeholder="任务完成后，可以在这里写下经验教训、收获，或老师/家长的批语…"
-                      value={comments}
+                      value={comments} readOnly={!!space}
                       onChange={(e) => setComments(e.target.value)}
                       className="min-h-[150px] resize-y border-sun/20 bg-card/80 text-sm leading-relaxed focus-visible:ring-sun/25"
-                      onBlur={saveComments}
+                      onBlur={space?undefined:saveComments}
                       aria-label="任务复盘与收获"
                     />
                     {comments !== (task.comments || '') && (

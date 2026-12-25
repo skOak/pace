@@ -1,4 +1,5 @@
 'use client';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CalendarClock, Clock, Plus, Target } from 'lucide-react';
@@ -61,6 +62,7 @@ export default function GoalsPage() {
     }
   }, []);
 
+  useStudyUpdates(fetchGoals);
   useEffect(() => {
     fetchGoals();
   }, [fetchGoals]);

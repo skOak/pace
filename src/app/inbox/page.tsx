@@ -1,5 +1,7 @@
 'use client';
+import { useStudyUpdates } from '@/components/providers/useStudyUpdates';
 
+import { localDay } from '@/lib/day';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TaskService } from '@/services/task-service';
 import { TaskStatus, type Task } from '@/lib/types';
@@ -113,6 +115,7 @@ export default function InboxPage() {
     }
   }, []);
 
+  useStudyUpdates(loadTasks);
   useEffect(() => {
     loadTasks();
   }, [loadTasks]);
@@ -150,7 +153,7 @@ export default function InboxPage() {
 
   const handleMoveToToday = async (id: number) => {
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDay();
       await TaskService.update(id, { status: TaskStatus.PENDING, date: today });
       await loadTasks();
     } catch (error) {
@@ -162,7 +165,7 @@ export default function InboxPage() {
     if (movingAll) return;
     setMovingAll(true);
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDay();
       for (const task of tasks) {
         if (typeof task.id === 'number') {
           await TaskService.update(task.id, { status: TaskStatus.PENDING, date: today });
