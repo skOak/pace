@@ -1,0 +1,92 @@
+name: pace-home
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    <<: *runtime
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: pace
+      POSTGRES_USER: pace
+      POSTGRES_PASSWORD: ${PACE_DB_PASSWORD:?missing database password}
+      TZ: Asia/Hong_Kong
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pace", "-d", "pace"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  redis:
+    <<: *runtime
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${PACE_REDIS_PASSWORD:?missing redis password}
+    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redisdata:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  web:
+    <<: *runtime
+    image: pace-home-web:local
+    build:
+      context: .
+      args:
+        NPM_REGISTRY: ${PACE_NPM_REGISTRY:-https://registry.npmjs.org/}
+    init: true
+    user: node
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Hong_Kong
+      DATABASE_URL: postgresql://pace:${PACE_DB_PASSWORD:?missing database password}@db:5432/pace
+      REDIS_URL: redis://:${PACE_REDIS_PASSWORD:?missing redis password}@redis:6379/0
+      PACE_DEPLOYMENT: home
+      PACE_HOME_ORIGIN: http://${PACE_LAN_IP:?missing LAN IP}:${PACE_HTTP_PORT:-3170}
+      PACE_SETUP_CODE: ${PACE_SETUP_CODE:?initialize the family setup code}
+      JWT_SECRET: ${PACE_JWT_SECRET:?missing JWT secret}
+      PACE_OCR_PROVIDER: ${PACE_OCR_PROVIDER:-vision}
+      PACE_VISION_TOKEN: ${PACE_VISION_TOKEN:?missing vision token}
+      PACE_VISION_HOST: host.docker.internal
+      PACE_VISION_ALLOW_GUESTS: "${PACE_VISION_ALLOW_GUESTS:-0}"
+    ports:
+      - "127.0.0.1:${PACE_HTTP_PORT:-3170}:3000"
+      - "${PACE_LAN_IP:?set the Mac LAN IPv4 address}:${PACE_HTTP_PORT:-3170}:3000"
+    networks: [default, data]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(h=>process.exit(h.database==='connected'&&h.redis==='connected'?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 8s
+      retries: 4
+      start_period: 20s
+
+networks:
+  data:
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:

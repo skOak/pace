@@ -1,0 +1,104 @@
+#!/bin/sh
+# Run from anywhere on the Mac mini. Keep private runtime settings outside the checkout.
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+pace_dir="$HOME/Library/Application Support/Pace"
+settings="$pace_dir/home.env"
+compose_home() {
+  if [ -n "$tail_ip" ]; then
+    docker compose --env-file "$settings" -f compose.home.yaml -f compose.tailscale.yaml "$@"
+    return
+  fi
+  docker compose --env-file "$settings" -f compose.home.yaml "$@"
+}
+setting() {
+  sed -n "s/^$1=//p" "$settings" | tail -1
+}
+backup() {
+  mkdir -p "$pace_dir/backups"
+  dump="$pace_dir/backups/pace-$(date +%Y%m%d-%H%M%S)-$$.dump"
+  compose_home exec -T db pg_dump -U pace -d pace -Fc > "$dump.tmp"
+  compose_home exec -T db pg_restore -l < "$dump.tmp" > /dev/null
+  mv "$dump.tmp" "$dump"
+  printf '已备份到 %s\n' "$dump"
+}
+upgrade_flex() {
+  exists=$(compose_home exec -T db psql -U pace -d pace -Atc "select count(*) from information_schema.columns where table_schema='public' and table_name='habit_templates' and column_name='schedule'")
+  if [ "$exists" = 0 ]; then
+    backup
+    compose_home exec -T db psql -U pace -d pace -1 -v ON_ERROR_STOP=1 < prisma/upgrade-flex.sql
+  fi
+}
+tail_ip=""
+if [ -f "$settings" ]; then
+  tail_ip=$(setting PACE_TAILSCALE_IP)
+  if [ -n "$tail_ip" ]; then
+    printf '%s\n' "$tail_ip" | awk -F. '
+      NF != 4 || $1 != "100" || $2 < 64 || $2 > 127 {exit 1}
+      {for (i=1;i<=4;i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1}
+    ' || { echo 'PACE_TAILSCALE_IP 需要 Tailscale IPv4 地址' >&2; exit 1; }
+    export PACE_TAILSCALE_IP="$tail_ip"
+  fi
+fi
+case "${1:-status}" in
+  init-accounts)
+    # Safe to repeat. Never rotate a live setup code, even before first login.
+    [ -f "$settings" ] || { printf '请先配置 %s\n' "$settings" >&2; exit 1; }
+    if ! grep -q '^PACE_SETUP_CODE=' "$settings"; then
+      code=$(openssl rand -hex 10 | tr 'a-f' 'A-F')
+      [ "${#code}" = 20 ] || exit 1
+      printf '\nPACE_SETUP_CODE=%s\n' "$code" >> "$settings"
+    fi
+    code=$(setting PACE_SETUP_CODE)
+    [ "${#code}" -ge 16 ] || { printf '请检查初始化码长度\n' >&2; exit 1; }
+    chmod 600 "$settings"
+    printf '%s\n' "$code" > "$pace_dir/家庭初始化码.txt"
+    chmod 600 "$pace_dir/家庭初始化码.txt"
+    printf '仅在首次创建家庭时使用 %s/家庭初始化码.txt\n' "$pace_dir"
+    ;;
+  upgrade-accounts)
+    relation=$(compose_home exec -T db psql -U pace -d pace -Atc "select to_regclass('public.home_accounts')")
+    if [ -z "$relation" ]; then
+      backup
+      compose_home exec -T db psql -U pace -d pace -1 -v ON_ERROR_STOP=1 < prisma/upgrade-home.sql
+    else
+      printf '家庭账号表已存在\n'
+    fi
+    ;;
+  upgrade-flex) upgrade_flex ;;
+  backup) backup ;;
+  status)
+    compose_home ps
+    launchctl print "gui/$(id -u)/local.pace.vision" | grep 'state = running'
+    port=$(setting PACE_HTTP_PORT)
+    lan=$(setting PACE_LAN_IP)
+    base="http://$lan:${port:-3170}"
+    for endpoint in http://127.0.0.1:17658/health "$base/api/health" "$base/api/ocr/recognize" "$base/api/auth/home"; do
+      curl --noproxy '*' --max-time 8 --fail --silent --show-error "$endpoint"
+      printf '\n'
+    done
+    printf '家庭  %s/family\n书桌  %s/desk\n' "$base" "$base"
+    if [ -n "$tail_ip" ]; then
+      remote="http://$tail_ip:${port:-3170}"
+      curl --noproxy '*' --max-time 8 --fail --silent --show-error "$remote/api/auth/home"
+      printf '\nTailscale 家庭  %s/family\nTailscale 书桌  %s/desk\n' "$remote" "$remote"
+    fi
+    ;;
+  up)
+    compose_home up -d --wait --no-build
+    ;;
+  update)
+    compose_home build web
+    compose_home up -d --wait db
+    upgrade_flex
+    compose_home up -d --wait --no-build
+    ;;
+  restart-vision)
+    launchctl kickstart -k "gui/$(id -u)/local.pace.vision"
+    ;;
+  *)
+    printf 'Usage: %s [status|init-accounts|upgrade-accounts|upgrade-flex|backup|up|update|restart-vision]\n' "$0" >&2
+    exit 2
+    ;;
+esac
