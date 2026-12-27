@@ -5,7 +5,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarDays, ChevronDown, Plus, Pencil, Check, CalendarPlus } from 'lucide-react';
 import { localDay } from '@/lib/day';
 import {
-  cycles,
+  cycleLabel,
   defaultFlex,
   planDateLimits,
   flexProgress,
@@ -98,7 +98,7 @@ function PlanEditor({ data, close, onSaved }: { data?: PlanData; close: () => vo
         if (!o && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto max-sm:gap-3 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{old ? '编辑计划' : '新建弹性计划'}</DialogTitle>
           <DialogDescription>先定期限和次数，孩子和家长都可以安排哪天做。</DialogDescription>
@@ -171,7 +171,7 @@ function PlanEditor({ data, close, onSaved }: { data?: PlanData; close: () => vo
             {error}
           </p>
         )}
-        <DialogFooter className="flex-wrap">
+        <DialogFooter className="flex-row flex-wrap justify-end max-sm:py-3 max-sm:[&>button]:px-3">
           {old && (
             <Button
               disabled={busy}
@@ -246,7 +246,7 @@ export function FlexPlanner({ mode = 'today', junior = false, onChange }: Props)
     const booked = p?.assigned[0];
     const done = p?.left === 0;
     const future = rule.start > day;
-    const label = rule.cycle === 'once' ? '区间任务' : cycles[rule.cycle];
+    const label = cycleLabel(rule);
     const due = p
       ? p.daysLeft === 0
         ? '今天截止'

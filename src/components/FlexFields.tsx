@@ -1,11 +1,24 @@
 'use client';
 import { PlanDateField } from './PlanDateField';
-import { defaultFlex, periodAt, scheduleError, moveStart, type planDateLimits } from '@/lib/flex';
+import {
+  defaultFlex,
+  moveStart,
+  periodAt,
+  resolveCycleChange,
+  scheduleError,
+  shiftDay,
+  weekdays,
+  type planDateLimits,
+} from '@/lib/flex';
 import { localDay } from '@/lib/day';
 import type { FlexSchedule } from '@/lib/types';
 
 export const field =
   'block w-full min-w-0 h-11 px-3 rounded-xl border border-border bg-card text-base text-foreground';
+const rangeText = ({ from, to }: { from: string; to: string }) =>
+  from.slice(5).replace('-', '/') + ' 至 ' + to.slice(5).replace('-', '/');
+const monthDays = Array.from({ length: 31 }, (_, i) => i + 1 + ' 日');
+
 export function FlexFields({
   value,
   onChange,
@@ -24,7 +37,12 @@ export function FlexFields({
   const options = allowToday ? ['today', 'once', 'repeat'] : ['once', 'repeat'];
   const set = (patch: Partial<FlexSchedule>) => value && onChange({ ...value, ...patch });
   const error = value ? scheduleError(value) : '';
-  const first = value && !error ? periodAt(value, day < value.start ? value.start : day) : undefined;
+  const preview =
+    value && !error && limits?.cycleLocked ? resolveCycleChange(limits.original, value, day) : value;
+  const first = preview && !error ? periodAt(preview, day < preview.start ? preview.start : day) : undefined;
+  const next = preview && first && mode === 'repeat' ? periodAt(preview, shiftDay(first.to, 1)) : undefined;
+  const monthly = value?.cycle === 'month';
+  const startOn = value?.cycleStart ?? 1;
   return (
     <div className="space-y-3">
       <div className="flex rounded-2xl bg-muted p-1" role="group" aria-label="时间安排">
@@ -47,6 +65,8 @@ export function FlexFields({
                   ? {
                       ...value,
                       cycle: defaults.cycle,
+                      cycleStart: undefined,
+                      cycleChanges: undefined,
                       end: key === 'once' ? value.end || defaults.end : undefined,
                     }
                   : defaults,
@@ -60,20 +80,40 @@ export function FlexFields({
       {value && (
         <div className="grid grid-cols-2 gap-3 rounded-2xl bg-primary-soft/45 p-3">
           {mode === 'repeat' && (
-            <label className="col-span-2 space-y-1 font-semibold">
-              重复周期
-              <select
-                aria-label="重复周期"
-                disabled={locked}
-                className={field}
-                value={value.cycle}
-                onChange={(e) => set({ cycle: e.target.value as FlexSchedule['cycle'] })}
-              >
-                <option value="week">每周（周一至周日）</option>
-                <option value="fortnight">每两周（从开始日所在周算起）</option>
-                <option value="month">每月（自然月）</option>
-              </select>
-            </label>
+            <>
+              <label className="min-w-0 space-y-1 font-semibold">
+                重复周期
+                <select
+                  aria-label="重复周期"
+                  disabled={locked}
+                  className={field}
+                  value={value.cycle}
+                  onChange={(e) => {
+                    const cycle = e.target.value as FlexSchedule['cycle'];
+                    set({ cycle, cycleStart: monthly || cycle === 'month' ? undefined : value.cycleStart });
+                  }}
+                >
+                  <option value="week">每周</option>
+                  <option value="fortnight">每两周</option>
+                  <option value="month">每月</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1 font-semibold">
+                周期起始日
+                <select
+                  aria-label="周期起始日"
+                  className={field}
+                  value={startOn}
+                  onChange={(e) => set({ cycleStart: Number(e.target.value) })}
+                >
+                  {(monthly ? monthDays : weekdays).map((name, i) => (
+                    <option key={name} value={i + 1}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
           )}
           <PlanDateField
             label="开始日期"
@@ -100,7 +140,9 @@ export function FlexFields({
           />
           {locked && (
             <p className="col-span-2 text-sm text-muted-foreground">
-              已有学习记录，保留原周期。修改日期时需包含已学习的日子。
+              {mode === 'repeat'
+                ? '调整起始日会保留本期进度，往期记录不变。'
+                : '修改日期时需包含已学习的日子。'}
             </p>
           )}
           {limits?.bookings.some((t) => t.date < value.start) && (
@@ -135,20 +177,31 @@ export function FlexFields({
             />
           </label>
           <p
+            aria-live="polite"
             className={
               'col-span-2 text-sm leading-relaxed ' + (error ? 'text-destructive' : 'text-primary-strong')
             }
           >
             {error ||
-              (first
-                ? first.from.slice(5).replace('-', '/') +
-                  ' 至 ' +
-                  first.to.slice(5).replace('-', '/') +
-                  ' 内任选时间完成 ' +
-                  value.target +
-                  ' 次。'
-                : '该计划已结束。')}
-            {!error && first && '到「本周待安排」选择哪天做。'}
+              (!first ? (
+                '该计划已结束。'
+              ) : mode === 'once' ? (
+                rangeText(first) + ' 内任选时间完成 ' + value.target + ' 次。'
+              ) : (
+                <>
+                  <span className="flex flex-wrap gap-x-4 font-semibold tabular-nums">
+                    <span>
+                      {day <= value.start ? '首期' : '本期'} {rangeText(first)}
+                    </span>
+                    {next && <span>下期 {rangeText(next)}</span>}
+                  </span>
+                  {monthly && startOn > 28 && '当月没有这一天时，从月末当天开始。'}
+                  {next &&
+                    !monthly &&
+                    (value.cycle === 'week' ? '每' : '每两周在') + weekdays[startOn - 1] + '重新计次。'}
+                </>
+              ))}
+            {!error && first && '在「本周待安排」选一天做。'}
           </p>
         </div>
       )}
