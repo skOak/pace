@@ -52,6 +52,10 @@ export type TimerKind = 'pomodoro' | 'countdown' | 'elapsed';
 export type DeskRequest = { id: string; kind: 'help' | 'sign' | 'check' };
 export type FlexSchedule = {
   cycle: 'once' | 'week' | 'fortnight' | 'month';
+  /** ISO weekday (1–7) or day of month (1–31). Older plans start on 1. */
+  cycleStart?: number;
+  /** Keep completed periods and the open period's progress when changing the reset day. */
+  cycleChanges?: { previous: number; from: string; next: string }[];
   start: string;
   end?: string;
   target: number;

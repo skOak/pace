@@ -86,6 +86,19 @@ it.each(['once', 'week', 'fortnight', 'month'] as const)(
   },
 );
 
+it('周六起算的计划周一仍可重开周日练习，周六不可再重开上周五的练习', () => {
+  const rule = { ...defaultFlex('2026-12-21'), cycleStart: 6 };
+  const source = (date: string) => done({ date, template_id: 'a', study: { period: periodAt(rule, date) } });
+  const sunday = source('2026-12-27');
+  const friday = source('2027-01-01');
+  const action = { kind: 'reopen' as const };
+  const result = planTaskAction(sunday, action, { ...context, now: at('2026-12-28'), rule, rows: [sunday] });
+  expect(result.next?.study?.period).toMatchObject({ from: '2026-12-26', to: '2027-01-01' });
+  expect(() =>
+    planTaskAction(friday, action, { ...context, now: at('2027-01-02'), rule, rows: [friday] }),
+  ).toThrow('跨期');
+});
+
 it('跨期或已结束只能独立加练，保留长线目标', () => {
   const rule = defaultFlex('2026-12-14');
   const date = '2026-12-20';

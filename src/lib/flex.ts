@@ -13,6 +13,38 @@ const validDay = (day: string) =>
   Number.isFinite(dayNumber(day)) &&
   shiftDay(day, 0) === day;
 export const weekday = (day: string) => (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7;
+export const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const weekAnchor = (day: string, start: number) => dayNumber(day) - ((weekday(day) - (start - 1) + 7) % 7);
+
+export function cycleLabel(rule: FlexSchedule) {
+  if (rule.cycle === 'once') return '区间任务';
+  const start = rule.cycleStart ?? 1;
+  if (rule.cycle === 'month') return '每月 · ' + start + ' 日开始';
+  const day = weekdays[start - 1];
+  const description = rule.cycle === 'week' ? day + '至' + weekdays[(start + 5) % 7] : day + '开始';
+  return cycles[rule.cycle] + ' · ' + description;
+}
+
+// Resolve the requested day independently for every month, so February 28/29
+// never shifts a plan scheduled for the 31st permanently to the 28th/29th.
+function monthBoundary(day: string, start: number, offset = 0) {
+  const date = new Date(day.slice(0, 7) + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + offset + 1, 0);
+  date.setUTCDate(Math.min(start, date.getUTCDate()));
+  return date.toISOString().slice(0, 10);
+}
+
+function calendarPeriod(cycle: FlexSchedule['cycle'], start: number, anchor: string, day: string) {
+  if (cycle === 'month') {
+    const boundary = monthBoundary(day, start);
+    return day < boundary
+      ? { from: monthBoundary(day, start, -1), to: shiftDay(boundary, -1) }
+      : { from: boundary, to: shiftDay(monthBoundary(day, start, 1), -1) };
+  }
+  const size = cycle === 'fortnight' ? 14 : 7;
+  const from = shiftDay(day, -((dayNumber(day) - weekAnchor(anchor, start)) % size));
+  return { from, to: shiftDay(from, size - 1) };
+}
 
 export function defaultFlex(day: string, cycle: FlexSchedule['cycle'] = 'week'): FlexSchedule {
   return {
@@ -42,10 +74,11 @@ export function planDateLimits(rule: FlexSchedule, rows: Task[], parent: boolean
   const first = dates[0];
   const last = dates.at(-1);
   const paired = !!history.length && rule.cycle === 'fortnight';
-  const monday = (day: string) => dayNumber(day) - weekday(day);
+  const originalStart = rule.cycleChanges?.[0]?.previous ?? rule.cycleStart ?? 1;
   const canStart = (day: string) =>
-    (!first || day <= first) && (!paired || (monday(day) - monday(rule.start)) % 14 === 0);
-  return { first, last, paired, canStart, cycleLocked: history.length > 0, bookings };
+    (!first || day <= first) &&
+    (!paired || (weekAnchor(day, originalStart) - weekAnchor(rule.start, originalStart)) % 14 === 0);
+  return { first, last, paired, canStart, cycleLocked: history.length > 0, bookings, original: rule };
 }
 
 export function moveStart(rule: FlexSchedule, start: string) {
@@ -58,6 +91,25 @@ export function moveStart(rule: FlexSchedule, start: string) {
 
 export function scheduleError(rule: FlexSchedule) {
   if (!rule || !Object.hasOwn(cycles, rule.cycle) || !validDay(rule.start)) return '请选择开始日期';
+  const validStart = (n: number) => Number.isInteger(n) && n >= 1 && n <= (rule.cycle === 'month' ? 31 : 7);
+  if (rule.cycleStart !== undefined && (rule.cycle === 'once' || !validStart(rule.cycleStart)))
+    return '请选择有效的周期起始日';
+  if (rule.cycleChanges !== undefined) {
+    if (!Array.isArray(rule.cycleChanges) || rule.cycle === 'once') return '周期变更记录无效';
+    let last = '';
+    for (const change of rule.cycleChanges) {
+      if (
+        !change ||
+        !validStart(change.previous) ||
+        !validDay(change.from) ||
+        !validDay(change.next) ||
+        change.from < last ||
+        change.next <= change.from
+      )
+        return '周期变更记录无效';
+      last = change.next;
+    }
+  }
   if (
     (rule.cycle === 'once' || rule.end != null) &&
     (!rule.end || !validDay(rule.end) || rule.end < rule.start)
@@ -74,20 +126,52 @@ export function scheduleError(rule: FlexSchedule) {
   return '';
 }
 
+function cycleAt(rule: FlexSchedule, day: string) {
+  if (rule.cycle === 'once') return { from: rule.start, to: rule.end! };
+  let anchor = rule.start;
+  for (const change of rule.cycleChanges ?? []) {
+    if (day < change.from) {
+      const period = calendarPeriod(rule.cycle, change.previous, anchor, day);
+      if (period.to >= change.from) period.to = shiftDay(change.from, -1);
+      return period;
+    }
+    if (day < change.next) return { from: change.from, to: shiftDay(change.next, -1) };
+    anchor = change.next;
+  }
+  return calendarPeriod(rule.cycle, rule.cycleStart ?? 1, anchor, day);
+}
+
+// Preview and save use the same transition. Do not split a period that already
+// has work, even if the new reset day has passed since that period began.
+export function resolveCycleChange(original: FlexSchedule, edit: FlexSchedule, day: string): FlexSchedule {
+  const start = edit.cycleStart ?? 1;
+  const previous = original.cycleStart ?? 1;
+  const changes = [...(original.cycleChanges ?? [])];
+  if (start !== previous && edit.cycle === original.cycle && edit.cycle !== 'once' && day >= original.start) {
+    const active = cycleAt(original, day);
+    const pending = changes.at(-1);
+    const replacing = pending && day < pending.next ? changes.pop() : undefined;
+    const from = active.from;
+    // A fortnight starts in its second week at the earliest. If that weekday
+    // already passed, use its next occurrence before resuming 14-day cycles.
+    const earliest = edit.cycle === 'fortnight' ? shiftDay(from, 7) : day;
+    const after = earliest > day ? earliest : day;
+    const next = shiftDay(
+      calendarPeriod(edit.cycle === 'month' ? 'month' : 'week', start, after, after).to,
+      1,
+    );
+    changes.push({ previous: replacing?.previous ?? previous, from, next });
+  }
+  const resolved = { ...edit };
+  if (changes.length) resolved.cycleChanges = changes;
+  else delete resolved.cycleChanges;
+  return resolved;
+}
+
 // Partial first/last cycles never extend beyond the chosen start or end.
 export function periodAt(rule: FlexSchedule, day: string) {
-  if (scheduleError(rule) || day < rule.start || (rule.end && day > rule.end)) return;
-  let from = rule.start;
-  let to = rule.end!;
-  if (rule.cycle === 'month') {
-    from = day.slice(0, 7) + '-01';
-    to = shiftDay(shiftDay(from, 32).slice(0, 7) + '-01', -1);
-  } else if (rule.cycle === 'week' || rule.cycle === 'fortnight') {
-    const size = rule.cycle === 'week' ? 7 : 14;
-    const anchor = dayNumber(rule.start) - weekday(rule.start);
-    from = shiftDay(day, -((dayNumber(day) - anchor) % size));
-    to = shiftDay(from, size - 1);
-  }
+  if (scheduleError(rule) || !validDay(day) || day < rule.start || (rule.end && day > rule.end)) return;
+  const { from, to } = cycleAt(rule, day);
   return {
     from: from < rule.start ? rule.start : from,
     to: rule.end && rule.end < to ? rule.end : to,

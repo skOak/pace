@@ -1,6 +1,6 @@
 import { db, managedChild } from '@/lib/db';
 import { localDay } from '@/lib/day';
-import { flexProgress, parentBookingBlock, planDateLimits, scheduleError } from '@/lib/flex';
+import { flexProgress, parentBookingBlock, planDateLimits, resolveCycleChange, scheduleError } from '@/lib/flex';
 import { openTask } from '@/lib/study-clock';
 import { flexMinutes } from '@/lib/task-actions';
 import { restoreReturnedClocks } from '@/lib/returned-clock';
@@ -59,7 +59,9 @@ export async function savePlan(input: PlanInput, id?: string) {
     const affected = tasks.filter((t) => changedCycle || outside(t.date)).map((t) => t.id!);
     if (affected.length && (await db.execution_logs.where('taskId').anyOf(affected).first()))
       throw Error('请保留已有计时记录的日期和周期');
-    const progress = flexProgress(schedule, tasks, localDay());
+    const day = localDay();
+    if (limits.cycleLocked) data.schedule = resolveCycleChange(existing.schedule, schedule, day);
+    const progress = flexProgress(data.schedule, tasks, day);
     if (
       progress &&
       (progress.done + progress.assigned.length > schedule.target ||

@@ -3,13 +3,16 @@ import { db } from '@/lib/db';
 import { localDay } from '@/lib/day';
 import {
   completedInRange,
+  cycleLabel,
   defaultFlex,
   periodAt,
   flexProgress,
   flexHistory,
   moveStart,
   planDateLimits,
+  resolveCycleChange,
   scheduleError,
+  shiftDay,
 } from '@/lib/flex';
 import { TaskStatus, type FlexSchedule } from '@/lib/types';
 import { bookPlan, savePlan, archivePlan, loadPlans } from '@/services/flex-service';
@@ -65,6 +68,10 @@ it('无效日期、缺少期限、次数为零或超出可用天数时不能保�
   expect(scheduleError(rule({ start: '2026-02-30' }))).toBeTruthy();
   await expect(add({ cycle: 'once' })).rejects.toThrow();
   await expect(add({ target: 0 })).rejects.toThrow();
+  for (const cycleStart of [0, 2.5, 8, NaN]) await expect(add({ cycleStart })).rejects.toThrow('起始日');
+  await expect(add({ cycle: 'month', cycleStart: 32 })).rejects.toThrow('起始日');
+  await expect(add({ cycle: 'once', end: base, cycleStart: 6 })).rejects.toThrow('起始日');
+  await expect(add({ cycleChanges: [{ previous: 1, from: base, next: base }] })).rejects.toThrow('变更记录');
   await expect(add({ cycle: 'once', end: base, target: 2 })).rejects.toThrow();
   await expect(add({ cycle: 'once', end: '2026-12-20' })).rejects.toThrow();
   expect(await db.habit_templates.count()).toBe(0);
@@ -78,6 +85,147 @@ it('开始日超过原截止日时按原天数顺延，含闰日，长期计划�
 
 const changeDates = (id: string, patch: Partial<FlexSchedule>) =>
   savePlan({ title: '每周练习', minutes: 25, schedule: rule(patch) }, id);
+
+it('每个计划独立设置起始日，周六开始的练习到周五截止，跨年首尾期只取有效日期', () => {
+  const saturday = rule({ cycleStart: 6, start: '2026-12-27', end: '2027-01-11' });
+  expect(cycleLabel(saturday)).toBe('每周 · 周六至周五');
+  expect(cycleLabel(rule())).toBe('每周 · 周一至周日');
+  expect(periodAt(saturday, '2026-12-26')).toBeUndefined();
+  expect(periodAt(saturday, '2027-01-12')).toBeUndefined();
+  expect(flexHistory(saturday, [], base, '2027-01-13')).toMatchObject([
+    { from: '2027-01-09', to: '2027-01-11' },
+    { from: '2027-01-02', to: '2027-01-08' },
+    { from: '2026-12-27', to: '2027-01-01' },
+  ]);
+  expect(periodAt(rule(), '2026-12-27')?.to).toBe('2026-12-27');
+});
+
+it.each(['week', 'fortnight'] as const)('%s 七个起始日都能连续分期，首日对齐时整期可用', (cycle) => {
+  const span = cycle === 'week' ? 7 : 14;
+  for (let n = 1; n <= 7; n++) {
+    const start = shiftDay(base, n - 1);
+    const plan = rule({ cycle, cycleStart: n, start });
+    for (const offset of [0, span - 1, span, 2 * span, 10 * span + 3]) {
+      const first = shiftDay(start, offset - (offset % span));
+      expect(periodAt(plan, shiftDay(start, offset))).toMatchObject({
+        from: first,
+        to: shiftDay(first, span - 1),
+      });
+    }
+  }
+});
+
+it('每月可从指定日期开始，短月与闰年取月末，长月恢复原日期', () => {
+  const month = rule({ cycle: 'month', cycleStart: 31 });
+  expect(periodAt(month, '2027-02-27')).toMatchObject({ from: '2027-01-31', to: '2027-02-27' });
+  expect(periodAt(month, '2027-02-28')).toMatchObject({ from: '2027-02-28', to: '2027-03-30' });
+  expect(periodAt(month, '2028-02-29')).toMatchObject({ from: '2028-02-29', to: '2028-03-30' });
+  expect(periodAt(month, '2028-04-01')).toMatchObject({ from: '2028-03-31', to: '2028-04-29' });
+  expect(periodAt({ ...month, cycleStart: 10 }, '2027-01-05')).toMatchObject({
+    from: base,
+    to: '2027-01-09',
+  });
+});
+
+it('周六至周五的进度和放回任务跨周一保留，周五打烊到期，周六重新开放', async () => {
+  const id = await add({ cycleStart: 6, target: 2 });
+  now('2026-12-26T17:00:00');
+  await operate(await bookPlan(id), 'finish');
+  now('2026-12-27T17:00:00');
+  const task = await bookPlan(id);
+  await operate(task, 'start');
+  now('2026-12-27T17:05:00');
+  await operate(task, 'pause');
+  await TaskService.releasePlan(task);
+  now('2026-12-28T18:00:00');
+  expect(await status()).toMatchObject({ done: 1, invested: 5, daysLeft: 4, canAdd: true });
+  now('2027-01-01T18:00:00');
+  expect((await status()).warning).toBe('今天截止');
+  const booked = await bookPlan(id);
+  expect(await db.tasks.get(booked)).toMatchObject({
+    est_time: 20,
+    study: { period: { from: '2026-12-26', to: '2027-01-01' } },
+  });
+  now('2027-01-01T22:01:00');
+  await TaskExecutionService.expireTodayUnfinishedTasks();
+  expect((await db.tasks.get(booked))?.status).toBe(TaskStatus.EXPIRED);
+  now('2027-01-02T17:00:00');
+  expect(await status()).toMatchObject({ done: 0, invested: 0, daysLeft: 6, canAdd: true });
+  expect((await db.tasks.get(await bookPlan(id)))?.est_time).toBe(25);
+});
+
+it('已有记录可以更改起始日，保留历史分期和本期进度，下一次重置才开始新周期', async () => {
+  const id = await add();
+  await operate(await bookPlan(id), 'finish');
+  now('2026-12-30T18:00:00');
+  const second = await bookPlan(id);
+  await operate(second, 'finish');
+  const before = await db.tasks.toArray();
+  await changeDates(id, { cycleStart: 6 });
+  expect(await db.tasks.toArray()).toEqual(before);
+  expect(await status()).toMatchObject({
+    done: 1,
+    canAdd: false,
+    period: { from: '2026-12-28', to: '2027-01-01' },
+  });
+  await changeDates(id, { cycleStart: 7 });
+  await changeDates(id, { cycleStart: 6 });
+  now('2027-01-02T18:00:00');
+  expect(await status()).toMatchObject({
+    done: 0,
+    canAdd: true,
+    period: { from: '2027-01-02', to: '2027-01-08' },
+  });
+  await changeDates(id, { cycleStart: 3 });
+  const [{ template, rows }] = await loadPlans();
+  expect(template.schedule.cycleChanges).toHaveLength(2);
+  expect(flexHistory(template.schedule, rows, base, '2027-01-06')).toMatchObject([
+    { from: '2027-01-06', to: '2027-01-12', done: 0 },
+    { from: '2027-01-02', to: '2027-01-05', done: 0 },
+    { from: '2026-12-28', to: '2027-01-01', done: 1 },
+    { from: base, to: '2026-12-27', done: 1 },
+  ]);
+});
+
+it('调整周日仍在进行的计划不会把周六以前的进度分出去', () => {
+  const changed = resolveCycleChange(rule(), rule({ cycleStart: 6 }), '2026-12-27');
+  expect(periodAt(changed, base)).toMatchObject({ from: base, to: '2027-01-01' });
+  expect(periodAt(changed, '2026-12-28')).toMatchObject({ from: base, to: '2027-01-01' });
+  expect(periodAt(changed, '2027-01-02')).toMatchObject({ from: '2027-01-02', to: '2027-01-08' });
+});
+
+it('周六双周计划按周六校验历史分组，可提前两周，不能提前一周', async () => {
+  now('2026-12-28T18:00:00');
+  const schedule = { cycle: 'fortnight' as const, cycleStart: 6, start: '2026-12-26' };
+  const id = await add(schedule);
+  await operate(await bookPlan(id), 'finish');
+  await expect(changeDates(id, { ...schedule, start: '2026-12-20' })).rejects.toThrow('双周');
+  await changeDates(id, { ...schedule, start: '2026-12-12' });
+  expect(await status()).toMatchObject({ done: 1, period: { from: '2026-12-26', to: '2027-01-08' } });
+});
+
+it('双周中途改周六起算，次期仍满十四天，再改日期不会移动原有分组', () => {
+  const plan = rule({ cycle: 'fortnight' });
+  const edit = resolveCycleChange(plan, { ...plan, cycleStart: 6 }, '2026-12-24');
+  expect(periodAt(edit, '2026-12-26')).toMatchObject({ from: base, to: '2027-01-01' });
+  expect(periodAt(edit, '2027-01-02')).toMatchObject({ from: '2027-01-02', to: '2027-01-15' });
+  expect(periodAt(moveStart(edit, '2026-12-07'), '2027-01-16')).toMatchObject({
+    from: '2027-01-16',
+    to: '2027-01-29',
+  });
+});
+
+it('调整月周期后上一期和过渡期无重叠，短月之后回到指定日期', () => {
+  const plan = rule({ cycle: 'month' });
+  const edit = resolveCycleChange(plan, { ...plan, cycleStart: 31 }, '2027-01-22');
+  expect(flexHistory(edit, [], base, '2027-03-31')).toMatchObject([
+    { from: '2027-03-31', to: '2027-04-29' },
+    { from: '2027-02-28', to: '2027-03-30' },
+    { from: '2027-01-31', to: '2027-02-27' },
+    { from: '2027-01-01', to: '2027-01-30' },
+    { from: base, to: '2026-12-31' },
+  ]);
+});
 
 it('孩子推迟未开始的计划时自动放回，放回后可再次改期，未重复创建任务', async () => {
   const id = await add();
