@@ -18,6 +18,7 @@ import { flexMinutes } from '@/lib/task-actions';
 import { archivePlan, bookPlan, savePlan, loadPlans, type FlexTemplate } from '@/services/flex-service';
 import { TaskActions } from './TaskActions';
 import { useAuth } from './providers/AuthProvider';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import {
   Dialog,
@@ -247,6 +248,7 @@ export function FlexPlanner({ mode = 'today', junior = false, onChange }: Props)
     const done = p?.left === 0;
     const future = rule.start > day;
     const label = cycleLabel(rule);
+    const tags = [...new Set((t.tags ?? []).map((tag) => tag.trim().replace(/^#+/, '')).filter(Boolean))];
     const due = p
       ? p.daysLeft === 0
         ? '今天截止'
@@ -275,6 +277,16 @@ export function FlexPlanner({ mode = 'today', junior = false, onChange }: Props)
             <span className="rounded-lg bg-muted px-2 py-1 text-xs font-semibold text-muted-foreground">
               {label}
             </span>
+            {tags.map((tag) => (
+              <Badge
+                key={tag}
+                variant="neutral"
+                size="sm"
+                className="max-w-full text-xs whitespace-normal break-all"
+              >
+                #{tag}
+              </Badge>
+            ))}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
             {p && (
