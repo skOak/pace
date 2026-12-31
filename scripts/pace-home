@@ -15,10 +15,12 @@ compose_home() {
 setting() {
   sed -n "s/^$1=//p" "$settings" | tail -1
 }
+lan_proxy() {
+  /opt/homebrew/bin/python3 -I -B scripts/pace_tail.py "$1" "$lan" "$port" lan
+}
 tail_proxy() {
   if [ -n "$tail_ip" ] || [ -f "$HOME/Library/LaunchAgents/local.pace.tail.plist" ]; then
-    port=$(setting PACE_HTTP_PORT)
-    /opt/homebrew/bin/python3 -I -B scripts/pace_tail.py "$1" "$tail_ip" "${port:-3170}"
+    /opt/homebrew/bin/python3 -I -B scripts/pace_tail.py "$1" "$tail_ip" "$port"
   fi
 }
 backup() {
@@ -37,7 +39,14 @@ upgrade_flex() {
   fi
 }
 tail_ip=""
+lan=""
+port=3170
 if [ -f "$settings" ]; then
+  lan=$(setting PACE_LAN_IP)
+  port=$(setting PACE_HTTP_PORT)
+  port=${port:-3170}
+  # Keep Compose origins and proxy listeners identical even with shell overrides.
+  export PACE_LAN_IP="$lan" PACE_HTTP_PORT="$port"
   tail_ip=$(setting PACE_TAILSCALE_IP)
   if [ -n "$tail_ip" ]; then
     printf '%s\n' "$tail_ip" | awk -F. '
@@ -77,9 +86,8 @@ case "${1:-status}" in
   status)
     compose_home ps
     launchctl print "gui/$(id -u)/local.pace.vision" | grep 'state = running'
-    port=$(setting PACE_HTTP_PORT)
-    lan=$(setting PACE_LAN_IP)
-    base="http://$lan:${port:-3170}"
+    launchctl print "gui/$(id -u)/local.pace.lan" | grep 'state = running'
+    base="http://$lan:$port"
     for endpoint in http://127.0.0.1:17658/health "$base/api/health" "$base/api/ocr/recognize" "$base/api/auth/home"; do
       curl --noproxy '*' --max-time 8 --fail --silent --show-error "$endpoint"
       printf '\n'
@@ -87,12 +95,20 @@ case "${1:-status}" in
     printf '家庭  %s/family\n书桌  %s/desk\n' "$base" "$base"
     if [ -n "$tail_ip" ]; then
       launchctl print "gui/$(id -u)/local.pace.tail" | grep 'state = running'
-      remote="http://$tail_ip:${port:-3170}"
+      remote="http://$tail_ip:$port"
       curl --noproxy '*' --max-time 8 --fail --silent --show-error "$remote/api/auth/home"
       printf '\nTailscale 家庭  %s/family\nTailscale 书桌  %s/desk\n' "$remote" "$remote"
     fi
     ;;
+  check-lan) lan_proxy check ;;
+  apply-lan) lan_proxy apply ;;
+  migrate-lan)
+    lan_proxy check
+    compose_home up -d --wait --no-deps --no-build --pull never web
+    lan_proxy apply
+    ;;
   up|update)
+    lan_proxy check
     tail_proxy check
     if [ "$1" = update ]; then
       compose_home build web
@@ -100,13 +116,14 @@ case "${1:-status}" in
       upgrade_flex
     fi
     compose_home up -d --wait --no-build
+    lan_proxy apply
     tail_proxy apply
     ;;
   restart-vision)
     launchctl kickstart -k "gui/$(id -u)/local.pace.vision"
     ;;
   *)
-    printf 'Usage: %s [status|init-accounts|upgrade-accounts|upgrade-flex|backup|up|update|restart-vision]\n' "$0" >&2
+    printf 'Usage: %s [status|init-accounts|upgrade-accounts|upgrade-flex|backup|check-lan|apply-lan|migrate-lan|up|update|restart-vision]\n' "$0" >&2
     exit 2
     ;;
 esac
