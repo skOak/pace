@@ -136,12 +136,6 @@
 .junior .desk-plan {
   grid-area: 1/1;
 }
-.running .desk-grid {
-  grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
-}
-.junior.running .desk-grid {
-  grid-template-columns: minmax(320px, 1fr) minmax(0, 1.9fr);
-}
 .materials .desk-grid {
   grid-template-columns: minmax(356px, 2fr) minmax(0, 3fr);
 }
@@ -292,13 +286,18 @@
   padding: 0 8px;
   border-radius: 14px;
 }
+.desk-tools button:disabled {
+  opacity: 0.45;
+}
 .desk-tools svg,
 .estimate svg {
   width: 19px;
   height: 19px;
 }
+.timer-kinds,
 .round-rule {
-  min-height: 48px;
+  /* Keep the action buttons in place when the timer mode becomes a summary. */
+  min-height: 52px;
 }
 .round-rule svg:not(:first-child) {
   margin-left: 8px;

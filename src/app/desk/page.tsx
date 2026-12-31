@@ -234,7 +234,6 @@ export default function DeskPage() {
       className={
         'pace-desk ' +
         (junior ? 'junior' : 'primary') +
-        (active ? ' running' : '') +
         (rest ? ' resting' : '') +
         (showMaterials ? ' materials' : '')
       }
@@ -413,7 +412,7 @@ export default function DeskPage() {
               )}
             </div>
             <div className="desk-tools">
-              {!active && !rest && <TaskActions task={current} />}
+              {!rest && <TaskActions task={current} desk />}
               {current.description && !rest && (
                 <button onClick={() => setMaterials(showMaterials ? undefined : current.id)}>
                   {showMaterials ? <ListOrdered /> : <BookOpen />}
@@ -431,12 +430,10 @@ export default function DeskPage() {
                       <Plus />加 5 分钟
                     </button>
                   )}
-                  {!active && (
-                    <button onClick={() => action('check')} disabled={busy}>
-                      <Check />
-                      请检查
-                    </button>
-                  )}
+                  <button onClick={() => action('check')} disabled={busy || active}>
+                    <Check />
+                    请检查
+                  </button>
                 </>
               )}
             </div>
@@ -457,7 +454,7 @@ export default function DeskPage() {
                   完成 {done.length}/{tasks.length}
                 </span>
               </header>
-              {!active && !rest && <FlexPlanner mode="desk" junior={junior} />}
+              {!rest && <FlexPlanner mode="desk" junior={junior} disabled={active} />}
               <div className="desk-list">
                 {[current, ...others].map((t, i) => {
                   const req = t.study?.request;
@@ -532,7 +529,7 @@ export default function DeskPage() {
                     ))}
                   </details>
                 )}
-                {!active && !rest && <TaskHistory desk />}
+                {!rest && <TaskHistory desk disabled={active} />}
               </div>
               {junior && !rest && (
                 <div className="estimate">

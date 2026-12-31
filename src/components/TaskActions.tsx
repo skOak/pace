@@ -193,11 +193,14 @@ export function TaskActionDialog({
   );
 }
 
-export function TaskActions({ task, onSaved }: Props) {
+export function TaskActions({ task, onSaved, desk = false }: Props & { desk?: boolean }) {
   const [kind, setKind] = useState<TaskActionKind>();
   const today = localDay();
   const done = task.status === TaskStatus.COMPLETED;
-  const later = task.date === today && canPostpone(task);
+  // Reserve the desk button only for tasks that can be postponed after pausing.
+  const waitForPause = desk && task.status === TaskStatus.RUNNING;
+  const later =
+    task.date === today && canPostpone(waitForPause ? { ...task, status: TaskStatus.PAUSED } : task);
   const period = useCurrentPeriod(task, today);
   const mayReopen = task.study?.period
     ? period && task.date >= period.from && task.date <= period.to
@@ -206,7 +209,13 @@ export function TaskActions({ task, onSaved }: Props) {
   return (
     <>
       {later && (
-        <Button size="sm" variant="secondary" className="min-h-11" onClick={() => setKind('later')}>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="min-h-11"
+          disabled={waitForPause}
+          onClick={() => setKind('later')}
+        >
           <CalendarClock />
           {period?.to === today ? '放回计划' : '改天继续'}
         </Button>
@@ -256,7 +265,11 @@ export function UpcomingTasks() {
   );
 }
 
-export function TaskHistory({ onSaved, desk = false }: { onSaved?: () => void; desk?: boolean }) {
+export function TaskHistory({ onSaved, desk = false, disabled }: {
+  onSaved?: () => void;
+  desk?: boolean;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
@@ -271,6 +284,7 @@ export function TaskHistory({ onSaved, desk = false }: { onSaved?: () => void; d
     <>
       <Button
         variant={desk ? 'secondary' : 'ghost'}
+        disabled={disabled}
         className="min-h-11 gap-2 text-primary-strong"
         onClick={() => setOpen(true)}
       >

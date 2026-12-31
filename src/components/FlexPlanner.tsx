@@ -203,8 +203,13 @@ function duration(template: FlexTemplate, invested = 0, task?: Task) {
   );
 }
 const shortDay = (day: string) => day.slice(5).replace('-', '/');
-type Props = { mode?: 'today' | 'habits' | 'desk' | 'empty'; junior?: boolean; onChange?: () => void };
-export function FlexPlanner({ mode = 'today', junior = false, onChange }: Props) {
+type Props = {
+  mode?: 'today' | 'habits' | 'desk' | 'empty';
+  junior?: boolean;
+  disabled?: boolean;
+  onChange?: () => void;
+};
+export function FlexPlanner({ mode = 'today', junior = false, disabled, onChange }: Props) {
   const { space } = useAuth();
   const { day, late } = useDate();
   const plans = useLiveQuery(() => loadPlans(), [], []);
@@ -431,7 +436,12 @@ export function FlexPlanner({ mode = 'today', junior = false, onChange }: Props)
             {error}
           </span>
         )}
-        <Button variant="secondary" className="my-1 min-h-11 w-full max-w-sm" onClick={() => setOpen(true)}>
+        <Button
+          variant="secondary"
+          className="my-1 min-h-11 w-full max-w-sm"
+          disabled={disabled}
+          onClick={() => setOpen(true)}
+        >
           <CalendarDays />
           本周计划 · {current.length ? '还剩 ' + current.length + ' 项' : '查看进度'}
           <ChevronDown />
