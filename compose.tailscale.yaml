@@ -1,7 +1,6 @@
-# Optional overlay for a Mac with an active Tailscale IPv4 address.
+# The Mac's launchd proxy owns the Tailscale listener. Publishing it through
+# OrbStack as well can forward requests back to the same address indefinitely.
 services:
   web:
     environment:
       PACE_TAILSCALE_ORIGIN: http://${PACE_TAILSCALE_IP:?missing Tailscale IPv4}:${PACE_HTTP_PORT:-3170}
-    ports:
-      - "${PACE_TAILSCALE_IP:?missing Tailscale IPv4}:${PACE_HTTP_PORT:-3170}:3000"

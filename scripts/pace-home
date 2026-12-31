@@ -15,6 +15,12 @@ compose_home() {
 setting() {
   sed -n "s/^$1=//p" "$settings" | tail -1
 }
+tail_proxy() {
+  if [ -n "$tail_ip" ] || [ -f "$HOME/Library/LaunchAgents/local.pace.tail.plist" ]; then
+    port=$(setting PACE_HTTP_PORT)
+    /opt/homebrew/bin/python3 -I -B scripts/pace_tail.py "$1" "$tail_ip" "${port:-3170}"
+  fi
+}
 backup() {
   mkdir -p "$pace_dir/backups"
   dump="$pace_dir/backups/pace-$(date +%Y%m%d-%H%M%S)-$$.dump"
@@ -80,19 +86,21 @@ case "${1:-status}" in
     done
     printf '家庭  %s/family\n书桌  %s/desk\n' "$base" "$base"
     if [ -n "$tail_ip" ]; then
+      launchctl print "gui/$(id -u)/local.pace.tail" | grep 'state = running'
       remote="http://$tail_ip:${port:-3170}"
       curl --noproxy '*' --max-time 8 --fail --silent --show-error "$remote/api/auth/home"
       printf '\nTailscale 家庭  %s/family\nTailscale 书桌  %s/desk\n' "$remote" "$remote"
     fi
     ;;
-  up)
+  up|update)
+    tail_proxy check
+    if [ "$1" = update ]; then
+      compose_home build web
+      compose_home up -d --wait db
+      upgrade_flex
+    fi
     compose_home up -d --wait --no-build
-    ;;
-  update)
-    compose_home build web
-    compose_home up -d --wait db
-    upgrade_flex
-    compose_home up -d --wait --no-build
+    tail_proxy apply
     ;;
   restart-vision)
     launchctl kickstart -k "gui/$(id -u)/local.pace.vision"
