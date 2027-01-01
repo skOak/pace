@@ -13,9 +13,10 @@ import {
 import { useAuth } from '@/components/providers/AuthProvider';
 import { reopenHome } from '@/components/providers/HomeProvider';
 import { LegacyTasks } from './LegacyTasks';
+import type { Directory } from '@/lib/family';
 import { GuestTasks } from './GuestTasks';
 
-type Action = 'setup' | 'login' | 'child' | 'change' | 'reset';
+type Action = 'setup' | 'login' | 'child' | 'parent' | 'change' | 'reset';
 const headings = {
   setup: [
     '创建家长账号',
@@ -28,11 +29,16 @@ const headings = {
     '给孩子单独的账号，创建后自动关联。孩子用这个账号在 iPad 登录即可。',
     '创建并关联',
   ],
+  parent: [
+    '添加家长',
+    '给家长设置独立账号和初始密码。只共享勾选的孩子，家长登录后可以修改自己的密码。',
+    '创建家长账号',
+  ],
   change: ['修改我的密码', '修改后，其他设备需要重新登录。', '更新密码'],
   reset: ['重设孩子密码', '用你的家长密码确认。孩子需要在 iPad 上重新登录。', '重设密码'],
 };
-type Props = { action: Action; childId?: string; onSuccess?: () => void };
-export function AccountForm({ action, childId, onSuccess }: Props) {
+type Props = { action: Action; directory?: Directory; childId?: string; onSuccess?: () => void };
+export function AccountForm({ action, childId, onSuccess, directory }: Props) {
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,7 +48,8 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
-    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    const form = new FormData(e.currentTarget);
+    const fields = Object.fromEntries(form);
     if (action !== 'login' && fields.password !== fields.confirm) return setError('两次输入的密码不同');
     setBusy(true);
     setError('');
@@ -53,6 +60,7 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
         body: JSON.stringify({
           action,
           childId,
+          childIds: action === 'parent' ? form.getAll('children') : undefined,
           account: user?.uid,
           username: fields.username,
           nickname: fields.nickname,
@@ -109,7 +117,7 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
         )}
         {!changing && (
           <label>
-            {action === 'child' ? '孩子账号' : '账号'}
+            {action === 'child' ? '孩子账号' : action === 'parent' ? '家长账号' : '账号'}
             <input
               name="username"
               className={input}
@@ -123,7 +131,7 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
             />
           </label>
         )}
-        {(action === 'setup' || action === 'child') && (
+        {(action === 'setup' || action === 'child' || action === 'parent') && (
           <label>
             昵称（选填）
             <input
@@ -135,7 +143,18 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
             />
           </label>
         )}
-        {changing && (
+        {action === 'parent' && !!directory?.children.length && (
+          <fieldset className="rounded-xl border p-3">
+            <legend className="px-1 font-semibold">关联孩子</legend>
+            {directory.children.map(child => (
+              <label key={child.uid} className="min-h-11 grid-cols-[auto_1fr] items-center gap-3">
+                <input name="children" value={child.uid} type="checkbox" className="size-5 accent-primary" />
+                <span className="break-all">{child.name} <small className="text-muted-foreground">@{child.username}</small></span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {(changing || action === 'parent') && (
           <label>
             我的当前密码
             <input
@@ -149,7 +168,7 @@ export function AccountForm({ action, childId, onSuccess }: Props) {
           </label>
         )}
         <label>
-          {changing ? '新密码' : '密码'}
+          {changing ? '新密码' : action === 'parent' ? '家长初始密码' : '密码'}
           <input
             className={input}
             name="password"
@@ -235,9 +254,9 @@ function HomeLoginBody() {
   return <AccountForm action={mode} />;
 }
 
-export function HomeControls({ refresh }: { refresh: () => Promise<void> }) {
+export function HomeControls({ refresh, directory }: { refresh: () => Promise<void>; directory?: Directory }) {
   const { user, logout } = useAuth();
-  const [action, setAction] = useState<'change' | 'child'>();
+  const [action, setAction] = useState<'change' | 'child' | 'parent'>();
   const [message, setMessage] = useState('');
   if (!user) return null;
   const parent = user.role === 'HOME_PARENT';
@@ -245,7 +264,7 @@ export function HomeControls({ refresh }: { refresh: () => Promise<void> }) {
     <section className="rounded-[24px] bg-card p-5 shadow-soft ring-1 ring-border/60 space-y-3">
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <div>
-          <span className="text-xs font-bold text-primary-strong">{parent ? '家长账号' : '孩子账号'}</span>
+          <span className="text-xs font-bold text-primary-strong">{directory ? '家庭管理员' : parent ? '家长账号' : '孩子账号'}</span>
           <h2 className="text-lg font-bold break-all">
             {user.nickname}
             {user.nickname !== user.email && (
@@ -280,6 +299,12 @@ export function HomeControls({ refresh }: { refresh: () => Promise<void> }) {
             <ArrowRight size={16} />
           </a>
         )}
+        {directory && (
+          <Button className="min-h-11" variant="secondary" onClick={() => setAction('parent')}>
+            <UserPlus />
+            添加家长
+          </Button>
+        )}
         <Button className="min-h-11" variant="outline" onClick={() => setAction('change')}>
           <KeyRound />
           修改密码
@@ -302,9 +327,12 @@ export function HomeControls({ refresh }: { refresh: () => Promise<void> }) {
           {action && (
             <AccountForm
               action={action}
+              directory={directory}
               onSuccess={() => {
                 setMessage(
-                  action === 'child' ? '已关联。请在孩子的 iPad 上用新账号登录。' : '密码已更新。',
+                  action === 'parent'
+                    ? '家长账号已创建，可在「家庭成员」调整关联。'
+                    : action === 'child' ? '已关联。请在孩子的 iPad 上用新账号登录。' : '密码已更新。',
                 );
                 setAction(undefined);
                 void refresh();

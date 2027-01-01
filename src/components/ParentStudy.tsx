@@ -242,7 +242,7 @@ export function ParentStudy({ desk }: { desk: boolean }) {
                       : `${status} · 已用 ${Math.round(duration(task))} / 预计 ${task.est_time} 分钟`}
                     {practiceNote(task) && ' · ' + practiceNote(task)}
                     {task.study?.createdBy === 'parent'
-                      ? ' · 家长添加'
+                      ? <span className="break-all"> · {task.study.parentUsername ? '@' + task.study.parentUsername + ' 添加' : '家长添加'}</span>
                       : task.study?.createdBy === 'child'
                         ? ' · 自主录入'
                         : ''}

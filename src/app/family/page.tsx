@@ -1,5 +1,6 @@
 'use client';
 
+import { Members, RecentActivity } from './Members';
 import { HomeControls, ChildPassword } from '@/components/auth/HomeAccount';
 import { GuestTasks } from '@/components/auth/GuestTasks';
 import Link from 'next/link';
@@ -68,7 +69,7 @@ export default function FamilyPage() {
     setBusy(true);
     try {
       await familyRequest({ account: uid, ...body });
-      if (space && space.selected) await SyncService.pullHome(uid);
+      if (space?.selected && 'action' in body) await SyncService.pullHome(uid);
       await refresh();
       setCode('');
       return true;
@@ -83,7 +84,10 @@ export default function FamilyPage() {
   function member(m: Member, parent: boolean) {
     const act = (action: FamilyAction) => send({ action, childId: m.childId, revision: m.revision });
     const unlink = () => {
-      if (confirm('解除后将删除这个家庭的共享清单、未接收作业、积分和愿望。设备上已接收的作业会保留。'))
+      const message = homeOrigin
+        ? '解除你与 ' + m.name + ' 的关联？你将无法再查看这份书桌。其他家长和孩子的学习记录、积分及愿望会保留。'
+        : '解除后将删除这个家庭的共享清单、未接收作业、积分和愿望。设备上已接收的作业会保留。';
+      if (confirm(message))
         void send({ type: 'unlink', childId: m.childId });
     };
     return <MemberPanel key={m.childId} member={m} parent={parent} act={act} unlink={unlink} busy={busy} />;
@@ -159,17 +163,20 @@ export default function FamilyPage() {
         '正在读取家庭…'
       ) : (
         <>
-          {homeOrigin && <HomeControls refresh={refresh} />}
+          {homeOrigin && <HomeControls refresh={refresh} directory={data.directory} />}
+          {data.directory && (
+            <Members directory={data.directory} uid={uid} busy={busy} send={send} />
+          )}
           {data.own && member(data.own, false)}
           {data.children
             .filter((m) => !space || m.childId === space.selected?.childId)
             .map((m) => member(m, true))}
-          {(!homeOrigin || user?.role === 'HOME_CHILD') && !data.own && !data.children.length && (
+          {(homeOrigin ? user?.role === 'HOME_CHILD' : !data.own && !data.children.length) && (
             <section className={card}>
-              <h2 className="text-lg font-bold">我是孩子 · 关联家长</h2>
+              <h2 className="text-lg font-bold">{data.own ? '关联另一位家长' : '我是孩子 · 关联家长'}</h2>
               <p className="text-sm leading-6 text-muted-foreground">
                 {homeOrigin
-                  ? '不关联也可以独立学习。只把配对码交给家长。关联后，家长可以查看你的学习记录和洞察，与你共同管理收集箱、任务、习惯和目标。'
+                  ? '只把配对码交给家长。已有家庭账号的家长关联后可以查看学习记录和洞察，共同管理作业。每位家长需要单独的配对码。'
                   : '请只把配对码交给家长。关联后书桌共享当天的作业、状态、用时和求助信息。'}
               </p>
               {data.invite ? (
@@ -178,7 +185,7 @@ export default function FamilyPage() {
                     {data.invite}
                   </p>
                   <p className="mt-2 text-sm">10 分钟内有效，家长输入后回书桌即可。</p>
-                  <Button variant="ghost" onClick={() => send({ type: 'unlink', childId: uid })}>
+                  <Button variant="ghost" onClick={() => send({ type: homeOrigin ? 'cancelInvite' : 'unlink', childId: uid })}>
                     取消配对码
                   </Button>
                 </div>
@@ -192,7 +199,7 @@ export default function FamilyPage() {
           {(!homeOrigin || user?.role === 'HOME_PARENT') && !data.own && (
             <section className={card}>
               <h2 className="text-lg font-bold">
-                {homeOrigin ? '重新关联已有书桌' : '我是家长 · 连接孩子的书桌'}
+                {homeOrigin ? '关联已有书桌' : '我是家长 · 连接孩子的书桌'}
               </h2>
               <div className="flex flex-wrap gap-2">
                 <Input
@@ -241,13 +248,16 @@ function MemberPanel({
   return (
     <section className={card}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-bold">{parent ? m.name + '的书桌' : '已关联 · ' + m.name}</h2>
+        <h2 className="break-all text-xl font-bold">{parent ? m.name + '的书桌' : '已关联 · ' + m.name}</h2>
         {(parent || !homeOrigin) && (
           <Button variant="ghost" onClick={unlink} disabled={busy}>
             解除关联
           </Button>
         )}
       </div>
+      {parent && !!m.guardians?.length && (
+        <p className="break-all text-sm text-muted-foreground">已关联家长 · {m.guardians.map(g => g.name).join('、')}</p>
+      )}
       {parent && m.username && <ChildPassword username={m.username} id={m.childId} />}
       {parent && (
         <>
@@ -354,6 +364,7 @@ function MemberPanel({
           </details>
         </>
       )}
+      {m.events && <RecentActivity events={m.events} />}
       <div className="flex items-center justify-between border-t border-border pt-4">
         <h3 className="flex items-center gap-2 font-bold">
           <Gift size={20} className="text-grape-strong" />

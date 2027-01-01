@@ -58,7 +58,7 @@ npm run dev
 | 场景 | 账号和部署 |
 | --- | --- |
 | 公网 | 默认模式，沿用邮箱验证码、Turnstile、登录授权和云端会话策略。保留下方生产部署流程。 |
-| 家庭私网 | [Mac mini 家庭部署与维护](doc/11.home.md)。使用 `compose.home.yaml`、独立的 PostgreSQL 和 Redis。家长在家庭页创建孩子账号，自动关联书桌。 |
+| 家庭私网 | [Mac mini 家庭部署与维护](doc/11.home.md)。使用 `compose.home.yaml`、独立的 PostgreSQL 和 Redis。[家庭成员](doc/11.home.md#添加另一位家长)支持多位家长各自登录，按孩子分配管理权限。 |
 
 两种方式共用应用代码。家庭配置只用于可信内网，不能把家庭端口转发到公网。公网上不要设置 `PACE_DEPLOYMENT=home`，部署时请分开存放两套配置、凭据和数据。
 
