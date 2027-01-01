@@ -1,3 +1,4 @@
+import { guardianAccess } from './home-members';
 import type { Prisma } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './day';
@@ -13,7 +14,7 @@ export async function canManageStudy(
 ) {
   if (role !== 'HOME_PARENT' || typeof childId !== 'string' || !childId || childId === actor) return false;
   return !!(await store.familyLink.findFirst({
-    where: { parentId: actor, childId, child: { role: 'HOME_CHILD' } },
+    where: { ...guardianAccess(actor), childId, child: { role: 'HOME_CHILD' } },
     select: { childId: true },
   }));
 }

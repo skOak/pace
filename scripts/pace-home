@@ -38,6 +38,26 @@ upgrade_flex() {
     compose_home exec -T db psql -U pace -d pace -1 -v ON_ERROR_STOP=1 < prisma/upgrade-flex.sql
   fi
 }
+upgrade_members() (
+  pending=$(compose_home exec -T db psql -U pace -d pace -At -v ON_ERROR_STOP=1 -c "
+    SELECT to_regclass('public.family_guardians') IS NULL
+        OR to_regclass('public.family_events') IS NULL
+        OR EXISTS (SELECT FROM family_links f JOIN users c ON c.uid = f.\"childId\"
+                   WHERE c.role = 'HOME_CHILD' AND f.\"parentId\" IS NOT NULL)")
+  [ "$pending" = f ] && return 0
+  [ "$pending" = t ] || exit 1
+  # The previous web version writes a single parentId. Quiesce it before the
+  # backup and transaction and only restart it on failure.
+  running=$(compose_home ps --status running -q web)
+  if [ -n "$running" ]; then
+    compose_home stop web
+    trap 'compose_home start web' EXIT
+  fi
+  backup
+  compose_home exec -T db psql -U pace -d pace -1 -v ON_ERROR_STOP=1 < prisma/upgrade-members.sql
+  trap - EXIT
+  printf '家庭成员迁移完成，请使用新版网页容器。\n'
+)
 tail_ip=""
 lan=""
 port=3170
@@ -82,6 +102,7 @@ case "${1:-status}" in
     fi
     ;;
   upgrade-flex) upgrade_flex ;;
+  upgrade-members) upgrade_members ;;
   backup) backup ;;
   status)
     compose_home ps
@@ -114,6 +135,7 @@ case "${1:-status}" in
       compose_home build web
       compose_home up -d --wait db
       upgrade_flex
+      upgrade_members
     fi
     compose_home up -d --wait --no-build
     lan_proxy apply
@@ -123,7 +145,7 @@ case "${1:-status}" in
     launchctl kickstart -k "gui/$(id -u)/local.pace.vision"
     ;;
   *)
-    printf 'Usage: %s [status|init-accounts|upgrade-accounts|upgrade-flex|backup|check-lan|apply-lan|migrate-lan|up|update|restart-vision]\n' "$0" >&2
+    printf 'Usage: %s [status|init-accounts|upgrade-accounts|upgrade-flex|upgrade-members|backup|check-lan|apply-lan|migrate-lan|up|update|restart-vision]\n' "$0" >&2
     exit 2
     ;;
 esac

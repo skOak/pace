@@ -88,6 +88,7 @@ export interface StudyDetails {
   migratedFrom?: string;
   pomodoros?: number;
   createdBy?: 'parent'|'child';
+  parentUsername?: string;
   sign?: boolean;
   order?: number;
   mode?: TimerKind;

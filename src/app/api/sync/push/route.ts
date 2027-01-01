@@ -1,3 +1,4 @@
+import { managedLearner, recordFamilyEvent } from '@/lib/home-members';
 import { scheduleError } from '@/lib/flex';
 import { NextResponse } from 'next/server';
 import { canManageStudy, guardPlan, StudyProtected } from '@/lib/study-access';
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
           where: {
             userId,
             revision: body.revision,
-            ...(managing ? { user: { role: 'HOME_CHILD', deskLink: { parentId: actor } } } : {}),
+            ...(managing ? { user: managedLearner(actor) } : {}),
           },
           data: { revision: { increment: 1 }, lastBatch: body.batch },
         });
@@ -79,10 +80,12 @@ export async function POST(req: Request) {
 
         if (managing && (await guardPlan(tx, userId, op)) === 'booking') {
           const task = op.payload as Task;
-          await tx.task.update({
+          const booked = await tx.task.update({
             where: { userId_local_id: { userId, local_id: Number(op.recordId) } },
             data: { status: task.status, updated_at: new Date(task.updated_at) },
           });
+          if (task.status !== 'DEFERRED')
+            await recordFamilyEvent(tx, userId, actor, '重新安排', booked.title);
           continue;
         }
         const table = op.table;
@@ -145,12 +148,16 @@ export async function POST(req: Request) {
                 if (saved?.continuation) study.continuation = saved.continuation;
                 delete study.signed;
                 delete study.createdBy;
+                delete study.parentUsername;
                 const author = prior ? saved?.createdBy : managing ? 'parent' : 'child';
                 if (author) study.createdBy = author;
+                const parentUsername = prior ? saved?.parentUsername : managing ? payload.username : undefined;
+                if (author === 'parent' && typeof parentUsername === 'string')
+                  study.parentUsername = parentUsername;
                 if (saved?.signed) study.signed = true;
                 data.study = saved || Object.keys(study).length ? study : undefined;
               }
-              await tx.task.upsert({
+              const written = await tx.task.upsert({
                 where: { userId_local_id: { userId, local_id: localId } },
                 create: {
                   local_id: localId,
@@ -200,7 +207,13 @@ export async function POST(req: Request) {
                   is_session: data.is_session,
                 },
               });
+              if (managing)
+                await recordFamilyEvent(tx, userId, actor, action === 'create' ? '布置作业' : '修改作业', written.title);
             } else if (action === 'delete') {
+              if (managing) {
+                const row = await tx.task.findUniqueOrThrow({ where: { userId_local_id: { userId, local_id: localId } } });
+                await recordFamilyEvent(tx, userId, actor, '移除作业', row.title);
+              }
               await tx.task.deleteMany({
                 where: { userId, local_id: localId },
               });

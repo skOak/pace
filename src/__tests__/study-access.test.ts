@@ -31,7 +31,7 @@ it('只能由当前关联的家长访问所选孩子', async () => {
   expect(await canManageStudy(tx, 'p', 'HOME_PARENT', 'one')).toBe(true);
   expect(findFirst).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { parentId: 'p', childId: 'one', child: { role: 'HOME_CHILD' } },
+      where: { guardians: { some: { parentId: 'p' } }, childId: 'one', child: { role: 'HOME_CHILD' } },
     }),
   );
   expect(await canManageStudy(tx, 'p', 'HOME_PARENT', 'two')).toBe(false);

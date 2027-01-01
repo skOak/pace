@@ -20,7 +20,25 @@ export interface Board {
   wishes: { id: string; title: string; cost: number; requested: boolean }[];
   preset?: { id: string; focus: number; rest: number };
 }
+export interface Person {
+  uid: string;
+  name: string;
+  username: string;
+}
+export interface FamilyActivity {
+  id: number;
+  actor: Person;
+  action: string;
+  subject: string;
+  createdAt: string;
+}
+export interface Directory {
+  parents: Person[];
+  children: (Person & { parentIds: string[] })[];
+}
 export interface Member {
+  guardians?: Person[];
+  events?: FamilyActivity[];
   username?: string;
   childId: string;
   name: string;
@@ -28,6 +46,7 @@ export interface Member {
   board: Board;
 }
 export interface FamilyData {
+  directory?: Directory;
   own: Member | null;
   children: Member[];
   invite?: string;

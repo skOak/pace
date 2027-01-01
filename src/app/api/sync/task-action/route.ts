@@ -1,10 +1,11 @@
+import { managedLearner, recordFamilyEvent } from '@/lib/home-members';
 import { cookies } from 'next/headers';
 import { randomInt } from 'node:crypto';
 import type { Prisma, Task as StoredTask } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { canManageStudy } from '@/lib/study-access';
-import { planTaskAction, ActionError, ConfirmationRequired } from '@/lib/task-actions';
+import { actionName, planTaskAction, ActionError, ConfirmationRequired } from '@/lib/task-actions';
 import type { FlexSchedule, Task } from '@/lib/types';
 import type { Board } from '@/lib/family';
 
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
         where: {
           userId,
           revision: body.revision,
-          ...(parent ? { user: { deskLink: { parentId: uid } } } : {}),
+          ...(parent ? { user: managedLearner(uid) } : {}),
         },
         data: { revision: { increment: 1 }, lastBatch: null },
       });
@@ -105,7 +106,7 @@ export async function POST(req: Request) {
             ...values,
             userId,
             local_id: randomInt(-2147483648, 0),
-            study: json(study!),
+            study: json(parent ? { ...study, parentUsername: actor.username } : study!),
           },
         });
         if (next.template_id)
@@ -114,6 +115,7 @@ export async function POST(req: Request) {
             data: { generated_count: { increment: 1 } },
           });
       }
+      if (parent) await recordFamilyEvent(tx, userId, uid, actionName[body.action.kind as keyof typeof actionName], row.title);
       return { day: next?.date ?? (original.status === 'DEFERRED' ? null : original.date) };
     });
     return Response.json(result);

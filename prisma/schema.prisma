@@ -30,6 +30,8 @@ model User {
   homeAccount    HomeAccount?
   deskLink       FamilyLink?  @relation("DeskChild")
   parentLinks    FamilyLink[] @relation("DeskParent")
+  guardedDesks   FamilyGuardian[]
+  familyEvents   FamilyEvent[]
 
   @@map("users")
 }
@@ -84,15 +86,43 @@ model Task {
 model FamilyLink {
   childId     String    @id
   child       User      @relation("DeskChild", fields: [childId], references: [uid], onDelete: Cascade)
-  parentId    String?
+  parentId    String?  // Single-parent pairing for the public deployment only.
   parent      User?     @relation("DeskParent", fields: [parentId], references: [uid], onDelete: Cascade)
   invite      String?   @unique
   expires     DateTime?
   revision    Int       @default(0)
   board       Json
+  guardians   FamilyGuardian[]
+  events      FamilyEvent[]
 
   @@index([parentId])
   @@map("family_links")
+}
+
+// A home board belongs to the child and outlives individual grants.
+model FamilyGuardian {
+  childId  String
+  parentId String
+  desk     FamilyLink @relation(fields: [childId], references: [childId], onDelete: Cascade)
+  parent   User       @relation(fields: [parentId], references: [uid], onDelete: Cascade)
+
+  @@id([childId, parentId])
+  @@index([parentId])
+  @@map("family_guardians")
+}
+
+model FamilyEvent {
+  id        Int        @id @default(autoincrement())
+  childId   String
+  actorId   String
+  desk      FamilyLink @relation(fields: [childId], references: [childId], onDelete: Cascade)
+  actor     User       @relation(fields: [actorId], references: [uid])
+  action    String
+  subject   String
+  createdAt DateTime   @default(now())
+
+  @@index([childId, id])
+  @@map("family_events")
 }
 
 model ExecutionLog {
